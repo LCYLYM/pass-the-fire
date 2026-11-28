@@ -1,0 +1,38 @@
+# 每天把登记处的 issue 抄成永久存档（registry/）。只读 issue：不关、不回、不打标签。
+# 存档是可选的保险：没有它，星图照样直接读 issue 评论；有了它，issue 被关、评论被删，链也断不了。
+name: archive
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # 每天一次（UTC 03:17）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Archive issues into registry/
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/registry/archive.py --repo "$GITHUB_REPOSITORY"
+
+      - name: Verify hash chains
+        run: python3 tools/registry/archive.py --repo "$GITHUB_REPOSITORY" --verify
+
+      - name: Commit if changed
+        run: |
+          git add registry
+          if git diff --cached --quiet; then echo "没有新登记"; exit 0; fi
+          git -c user.name="pass-the-fire archive" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "registry: archive $(date -u +%F)"
+          git push

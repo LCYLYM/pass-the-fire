@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>传火</title>
+<style>
+  :root { --ink:#ececec; --dim:#a3a3a3; --fire:#ff7a1a; --line:rgba(236,236,236,.16); --panel:rgba(14,14,15,.94);
+    --serif:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",STSong,serif; --mono:"SF Mono",ui-monospace,Menlo,monospace; }
+  body.light { --ink:#1d1d1b; --dim:#6b6a64; --fire:#d8461a; --line:rgba(29,29,27,.18); --panel:rgba(239,238,232,.96); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#0b0b0b; color:var(--ink); overflow:hidden;
+    font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; -webkit-font-smoothing:antialiased; }
+  #c { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:block; touch-action:none; cursor:grab; outline:none; }
+  #c.drag { cursor:grabbing; }
+  button { all:unset; cursor:pointer; color:var(--ink); font-size:13px; letter-spacing:.06em; padding:4px 0; border-bottom:1px solid transparent; }
+  button:hover, button:focus-visible, button.on { color:var(--fire); border-color:var(--fire); }
+  .row { display:flex; gap:20px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+  #ui { position:fixed; right:22px; bottom:18px; z-index:3; display:flex; flex-direction:column; align-items:flex-end; gap:10px; transition:opacity .6s; }
+  body.idle #ui, body.render #ui, body.render #msg, body.render #tap { opacity:0; pointer-events:none; }
+  #more { display:none; flex-direction:column; align-items:flex-end; gap:10px; padding-bottom:6px; }
+  #more.open { display:flex; }
+  input { all:unset; width:200px; font:12px var(--mono); color:var(--ink); border-bottom:1px solid var(--line); padding:5px 0; text-align:right; }
+  #msg { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:3; font-size:14px; color:var(--dim); text-align:center; }
+  #msg .row { justify-content:center; margin-top:10px; }
+  #tap { position:fixed; left:22px; bottom:22px; z-index:3; font-size:13px; color:var(--dim); letter-spacing:.12em; display:none; pointer-events:none; transition:opacity .6s; }
+  body.idle #tap { opacity:.5; }
+  #saveme { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); z-index:3; font-size:15px; display:none; }
+  #drawer { position:fixed; top:0; right:0; z-index:4; width:360px; max-width:100%; height:100%; overflow:auto;
+    background:var(--panel); border-left:1px solid var(--line); padding:44px 32px 32px; transform:translateX(102%); transition:transform .35s ease; }
+  #drawer.open { transform:none; }
+  #close { position:absolute; top:14px; right:20px; color:var(--dim); }
+  #drawer .id { font:12px var(--mono); color:var(--dim); letter-spacing:.08em; }
+  #drawer h2 { font:600 24px/1.4 var(--serif); margin:8px 0 14px; }
+  #drawer dl { margin:0; }
+  #drawer dt { color:var(--dim); font-size:12px; letter-spacing:.16em; margin-top:16px; }
+  #drawer dd { margin:4px 0 0; font-size:14px; line-height:1.8; }
+  #drawer .repo { font:12px var(--mono); color:var(--dim); word-break:break-all; }
+  #drawer .acts { margin-top:28px; }
+  @media (max-width:760px) {
+    #drawer { top:auto; bottom:0; width:100%; height:auto; max-height:50vh; border-left:0; border-top:1px solid var(--line); padding:28px 22px 24px; transform:translateY(102%); }
+    #ui { right:16px; bottom:14px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="星图"></canvas>
+<div id="ui">
+  <div id="more">
+    <div class="row" id="styles"></div>
+    <div class="row"><button id="r34">竖图</button><button id="r916">竖屏</button><button id="cutHook">快版</button><button id="cutFull">完整</button></div>
+    <input id="repo" placeholder="owner/repo" autocomplete="off" spellcheck="false">
+    <input id="issue" placeholder="issue 编号" autocomplete="off" inputmode="numeric">
+    <div class="row"><button id="demo">看看示例</button><button id="load">打开</button></div>
+  </div>
+  <div class="row"><button id="moreBtn">更多</button><button id="sound">声音</button><button id="replay">再放一遍</button><button id="rec">录视频</button><button id="cover">存图</button></div>
+</div>
+<div id="tap">轻点一下，有声音</div>
+<div id="msg" role="status"></div>
+<button id="saveme">存下这张图</button>
+<aside id="drawer"><button id="close">收起</button><div id="dbody"></div></aside>
+<!-- 三维库只有灯阵用。音乐文件里带着整首歌，双击打开也有声音 -->
+<script src="vendor/three-bundle.min.js"></script>
+<script src="music/newbg.js"></script>
+<script src="js/engine.js"></script>
+<!-- 画法：每个文件一种，按这里的顺序排在「更多」里。加新画法见 skills/pass-the-fire/references/styles.md -->
+<script src="js/styles/lamp.js"></script>
+<script src="js/styles/industrial.js"></script>
+<script src="js/styles/woodcut.js"></script>
+<script>PTF.boot();</script>
+</body>
+</html>
