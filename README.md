@@ -4,7 +4,7 @@
 
 聚是一团火，散作满天星。
 
-- 星图：https://lcylym.github.io/pass-the-fire/
+- 星图：https://github.syal.site/
 - 登记处：就是这个仓库的 [issues](https://github.com/LCYLYM/pass-the-fire/issues)
 
 ## 装技能
