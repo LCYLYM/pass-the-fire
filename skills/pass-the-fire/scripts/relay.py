@@ -335,7 +335,7 @@ def cmd_number(args):
 def cmd_card(_):
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else {}
     url = star_url(rec.get("seed"), rec.get("id")) if rec.get("seed") else None
-    out({"star_map": url, "styles": {k: url and url + f"&style={k}" for k in ("lamp", "industrial", "silhouette")},
+    out({"star_map": url, "styles": {k: url and url + f"&style={k}" for k in ("lamp", "industrial", "draft")},
          "how": "打开链接：「存图」得到封面，「录视频」得到带配乐的视频；要逐帧精确的视频，用登记处仓库里的 tools/video/render.mjs"})
 
 

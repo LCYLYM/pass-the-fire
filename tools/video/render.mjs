@@ -2,7 +2,7 @@
 // 只用 Node 24 自带模块 + ffmpeg + 一个 Chrome（Chrome for Testing / headless shell / 平常的 Chrome 都行）。
 //
 //   node tools/video/render.mjs                               -> out/传火-lamp.mp4（快版，约 22 秒，1080x1440，30 帧，带配乐）
-//   node tools/video/render.mjs --style silhouette --ratio 916
+//   node tools/video/render.mjs --style draft --ratio 916
 //   node tools/video/render.mjs --cut full                    完整版（从歌的开头放）
 //   node tools/video/render.mjs --stills                      -> out/stills/*.jpg + sheet.jpg（关键时刻拼一张，看个大概）
 //   node tools/video/render.mjs --preview                     半尺寸、15 帧，几秒钟出一个能看节奏的样片
@@ -10,7 +10,7 @@
 //   --workers 4   同时开几个页面一起画（默认按 CPU 数，最多 6）
 //
 // 帧是歌里时间的纯函数，所以可以几个页面分头画、最后按顺序拼。
-// 声音按页面给的 segments 从歌里剪出来再接上（快版开头那一小节是高潮，然后跳回高潮前四小节）。
+// 声音按页面给的 segments 从歌里剪出来再接上。快版的声音是一整段，从高潮前五小节顺着放；只有画面开头那一小节先放高潮时的样子。
 // 找 Chrome 的顺序：环境变量 CHROME → Playwright 缓存里的 headless shell → Chrome for Testing → 系统 Chrome。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -110,8 +110,10 @@ if (STILLS) {
 fs.mkdirSync(path.dirname(out), {recursive: true});
 const music = !NO_MUSIC && info.music ? path.join(SITE, 'music', info.music) : null;
 const segs = info.segments, total = info.total;
-const audioFilter = segs.map((s, i) => `[1:a]atrim=start=${s.from.toFixed(3)}:end=${(s.from + s.dur).toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=0.006,afade=t=out:st=${Math.max(0, s.dur - .006).toFixed(3)}:d=0.006[a${i}]`).join(';')
-  + ';' + segs.map((_, i) => `[a${i}]`).join('') + `concat=n=${segs.length}:v=0:a=1,afade=t=out:st=${Math.max(0, total - 1.6).toFixed(3)}:d=1.6[a]`;
+// 首尾相接的段合成一段，不在接口处淡入淡出；最开头淡入 0.25 秒
+const runs = []; for (const s of segs) { const r = runs[runs.length - 1]; if (r && Math.abs(r.from + r.dur - s.from) < 1e-3) r.dur += s.dur; else runs.push({ from: s.from, dur: s.dur }); }
+const audioFilter = runs.map((s, i) => `[1:a]atrim=start=${s.from.toFixed(3)}:end=${(s.from + s.dur).toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=${i ? '0.006' : '0.25'},afade=t=out:st=${Math.max(0, s.dur - .006).toFixed(3)}:d=0.006[a${i}]`).join(';')
+  + ';' + runs.map((_, i) => `[a${i}]`).join('') + `concat=n=${runs.length}:v=0:a=1,afade=t=out:st=${Math.max(0, total - 1.6).toFixed(3)}:d=1.6[a]`;
 const ff = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
   ...(music ? ['-i', music, '-filter_complex', audioFilter, '-map', '0:v', '-map', '[a]'] : []),
   '-vf', `scale=${W}:${H}`, '-c:v', 'libx264', '-preset', SCALE < 1 ? 'veryfast' : 'medium', '-crf', SCALE < 1 ? '23' : '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',

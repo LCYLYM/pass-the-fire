@@ -110,7 +110,8 @@ function cue(nNodes, me) {
   const relay0 = fast ? S0 + B / 2 : S0 + 4 * BAR;
   const outro = fast ? drop + 4 * BAR : Math.min(drop + 8 * BAR, TRACK.duration - 7 * BAR);
   const end = Math.min(outro + (fast ? 3 : 5) * BAR, TRACK.duration - .05);
-  const segs = (cold ? [{ from: drop, dur: BAR, cold: true }] : []).concat([{ from: S0, dur: end - S0, cold: false }]);
+  // 快版开头那一小节：画面先放高潮时的样子（vis），声音却从 S0 前一小节顺着往下放，不往回跳
+  const segs = cold ? [{ from: S0 - BAR, vis: drop, dur: BAR, cold: true }, { from: S0, dur: end - S0, cold: false }] : [{ from: S0, dur: end - S0, cold: false }];
   let v = 0; for (const s of segs) { s.v0 = v; v += s.dur; }
   const lit = new Array(nNodes).fill(0), fly = new Array(nNodes).fill(.85); lit[0] = ignite;
   // 高潮前能落几棒：快版落在八分音符上，完整版落在拍子上
@@ -127,7 +128,7 @@ function cue(nNodes, me) {
   for (let k = 0; k < cascade; k++) { const i = early + pre + 1 + k; lit[i] = drop + k * step; fly[i] = .3; }
   return { fast, cold, S0, start: S0, ignite, relay0, inhale, drop, outro, end, lit, fly, BAR, B, segs, total: v, names: drop + (fast ? 1 : 2) * BAR, hl: drop + 2 * BAR, hlLen: (fast ? 1 : 2) * BAR };
 }
-function songAt(v) { const C = S.C; let seg = C.segs[0]; for (const s of C.segs) if (v >= s.v0) seg = s; return { T: seg.from + (v - seg.v0), cold: seg.cold }; }
+function songAt(v) { const C = S.C; let seg = C.segs[0]; for (const s of C.segs) if (v >= s.v0) seg = s; return { T: (seg.vis ?? seg.from) + (v - seg.v0), cold: seg.cold }; }
 
 // 镜头关键帧：[歌里的时间, 画面大小（1 = 全景，越小越近）, 看向（0 火种 → 1 全景中心）, 进入这一帧用的缓动]
 function camKeys(C, me, cold) {
@@ -251,13 +252,13 @@ function overlay(F) {
   }
   if (me && !F.cold) {
     const a = smooth((T - C.drop - .3) / .6) * (1 - fadeOut);
-    if (a > 0) { text(`亮了。你是第 ${me.order - 1} 个。`, W / 2, H - 200, D(56), rgba(ink, a), 'center', 3); text(`${me.id}　${me.title}　接的是${me.parent.by}`, W / 2, H - 138, Bd(24), rgba(dim, a), 'center', 1); }
+    if (a > 0) { text(`你是第 ${me.order - 1} 个接住的人`, W / 2, H - 200, D(56), rgba(ink, a), 'center', 3); text(`${me.title}，接的是${me.parent.by}`, W / 2, H - 138, Bd(24), rgba(dim, a), 'center', 1); }
   }
   if (!me && !F.cold && T < C.inhale) { // 高潮之前：每亮一棒一行字。快的时候不淡入，直接换
     const cur = [...nodes].reverse().find(n => n.parent && T >= n.lit - n.fly && n.fly > .4);
     if (cur) {
       const a = (C.fast ? 1 : smooth((T - (cur.lit - cur.fly)) / .25)) * (1 - smooth((T - C.inhale + .3) / .3)), c = cur.kind === 'remix' ? (th.silver || acc) : acc;
-      text(`${cur.id}　${cur.by} ${cur.kind === 'remix' ? '改成了自己的' : '接住了'}`, W / 2, H - 236, Mo(24), rgba(c, a), 'center', 1);
+      text(`${cur.by} ${cur.kind === 'remix' ? '拿去改成了自己的' : '接了下一棒'}`, W / 2, H - 236, Bd(26), rgba(c, a), 'center', 1);
       text(cur.title, W / 2, H - 172, D(48), rgba(ink, a), 'center', 2);
       if (cur.wish && !C.fast) text(`${cur.wish}想要的，做出来了`, W / 2, H - 126, Bd(22), rgba(dim, a), 'center', 1);
     }
@@ -271,11 +272,13 @@ function overlay(F) {
       text(line, W / 2, H - 126, Bd(22), rgba(dim, a), 'center', 1);
     }
   }
-  if (!F.cold && F.litCount > 1 && T < C.outro) text(`${F.litCount - 1} 个人接过`, 64, H - 62, Bd(22), rgba(dim, 1 - fadeOut), 'left', 2);
+  if (!F.cold && F.litCount > 1 && T < C.outro) text(`已经有 ${F.litCount - 1} 个人接过`, 64, H - 62, Bd(22), rgba(dim, 1 - fadeOut), 'left', 2);
   const end = F.cold ? 0 : smooth((T - C.outro) / .5);
   if (end > 0 && !me) {
     const lastN = nodes[nodes.length - 1], n2 = smooth((T - C.outro - C.B) / .4), a = end * (1 - fadeOut);
-    text(nodes.length === 1 ? '还没有人接' : slots.length ? `还有 ${slots.length} 个位子` : '下一棒，等你', W / 2, H - 200, D(60), rgba(ink, a), 'center', 4);
+    const want = slots.length ? slots[Math.floor((T - C.outro) / C.BAR) % slots.length] : null;
+    if (want) text(`「${want.text}」`, W / 2, H - 262, Bd(24), rgba(dim, a), 'center', 2);
+    text(nodes.length === 1 ? '第一棒，你来吗？' : '下一棒，你来吗？', W / 2, H - 200, D(60), rgba(ink, a), 'center', 4);
     text(`接 ${data.title} ${lastN.id}`, W / 2, H - 132, Mo(28), rgba(acc, n2 * (1 - fadeOut)), 'center', 1);
   }
   ST.after?.(g, F, S);
@@ -303,8 +306,10 @@ function playAudio(v0) {
     const segEnd = seg.v0 + seg.dur; if (segEnd <= v0) continue;
     const off = Math.max(0, v0 - seg.v0), when = at + Math.max(0, seg.v0 - v0), dur = seg.dur - off;
     const src = ctx.createBufferSource(), gn = ctx.createGain(); src.buffer = AU.buf; src.connect(gn); gn.connect(ctx.destination); gn.connect(AU.dest);
-    gn.gain.setValueAtTime(0, when); gn.gain.linearRampToValueAtTime(1, when + .006); // 剪辑点不出爆音
-    const fadeAt = when + dur - (segEnd >= C.total - .01 ? Math.min(1.6, dur) : .006); gn.gain.setValueAtTime(1, fadeAt); gn.gain.linearRampToValueAtTime(0, when + dur);
+    const prev = C.segs[C.segs.indexOf(seg) - 1], joined = prev && Math.abs(prev.from + prev.dur - seg.from) < 1e-3, next = C.segs[C.segs.indexOf(seg) + 1], joinNext = next && Math.abs(seg.from + seg.dur - next.from) < 1e-3;
+    const fin = off > 0 ? .03 : seg.v0 === 0 ? .25 : joined ? 0 : .006; // 开头淡入；首尾相接的两段不做淡入淡出
+    if (fin) { gn.gain.setValueAtTime(0, when); gn.gain.linearRampToValueAtTime(1, when + fin); } else gn.gain.setValueAtTime(1, when);
+    if (!joinNext || segEnd >= C.total - .01) { const fadeAt = when + dur - (segEnd >= C.total - .01 ? Math.min(1.6, dur) : .006); gn.gain.setValueAtTime(1, fadeAt); gn.gain.linearRampToValueAtTime(0, when + dur); }
     src.start(when, seg.from + off, dur); AU.srcs.push(src);
   }
 }

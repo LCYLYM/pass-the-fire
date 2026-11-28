@@ -44,7 +44,7 @@ registry/             存档
 
 ## 换画法、换音乐
 
-- 三种画法：灯阵、工业、剪影。网址加 `?style=industrial`。加新画法见 [skills/pass-the-fire/references/styles.md](skills/pass-the-fire/references/styles.md)。
+- 三种画法：灯阵、工业、手稿。网址加 `?style=industrial` 或 `?style=draft`。加新画法见 [skills/pass-the-fire/references/styles.md](skills/pass-the-fire/references/styles.md)。
 - 换音乐：`node tools/music/analyze.mjs 你的歌.mp3`，高潮那一拍画面会爆开。见 [skills/pass-the-fire/references/music.md](skills/pass-the-fire/references/music.md)。
 
 ## 许可
