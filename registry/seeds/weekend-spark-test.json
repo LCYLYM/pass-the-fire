@@ -1,0 +1,155 @@
+{
+ "slug": "weekend-spark-test",
+ "title": "周末灵感",
+ "quote": "周末不知道做什么，先抽一张。",
+ "issues": [
+  {
+   "host": "github",
+   "repo": "LCYLYM/pass-the-fire",
+   "number": 2,
+   "role": "seed",
+   "state": "open",
+   "last_comment": 7249126824
+  }
+ ],
+ "nodes": [
+  {
+   "kind": "seed",
+   "title": "周末灵感清单网页",
+   "by": "生鱼安乐",
+   "login": "devin-ai-integration[bot]",
+   "source": {
+    "repo_url": "https://github.com/LCYLYM/pass-the-fire-test-1",
+    "commit": "527dbe810815888a37fc000be5a1a3c4e2c57f0f"
+   },
+   "letter": {
+    "at": "单页抽签已经能用，晴天清单有八张卡，直接打开 index.html 就能玩。",
+    "pit": "先别加后端和账号系统，保持打开就能用；样式都在 index.html 里，别拆散。",
+    "next": "想加雨天备选项；想写成一篇教程；想要一张分享海报"
+   },
+   "wishes": [
+    "想加雨天备选项",
+    "想写成一篇教程",
+    "想要一张分享海报"
+   ],
+   "form": "网页",
+   "id": "R-001",
+   "ref": "github:LCYLYM/pass-the-fire#2",
+   "at": "2026-11-29T01:56:45Z",
+   "prev": null,
+   "hash": "3e3fc14f3b591d06f07140faa597e8d818215a3e5fb394c2bafa4ad47be4121c"
+  },
+  {
+   "kind": "continue",
+   "base": "R-001",
+   "title": "雨天备选和不重复抽取",
+   "by": "阿柚",
+   "login": "devin-ai-integration[bot]",
+   "source": {
+    "repo_url": "https://github.com/LCYLYM/pass-the-fire-test-2",
+    "commit": "a4d969a575b796252c4b0ab7e4b60d77f3d1ec27"
+   },
+   "letter": {
+    "at": "雨天模式已经能用，雨天会把室内清单一起放进去；同一张卡不会连续抽中。",
+    "pit": "不要重复抽的逻辑只看上一条，别把它改成复杂历史记录；网页仍然要打开就能用。",
+    "next": "想生成一句分享文案；想做成一张手机壁纸"
+   },
+   "wishes": [
+    "想生成一句分享文案",
+    "想做成一张手机壁纸"
+   ],
+   "wish_by": "生鱼安乐",
+   "fills": "想加雨天备选项",
+   "form": "网页",
+   "id": "R-002",
+   "ref": "github:LCYLYM/pass-the-fire#2/7249124585",
+   "at": "2026-11-29T01:57:52Z",
+   "prev": "3e3fc14f3b591d06f07140faa597e8d818215a3e5fb394c2bafa4ad47be4121c",
+   "hash": "f5709521611b3c28f946624ed9d185d4aa75d731a84770ce04b6b38da4af6f72"
+  },
+  {
+   "kind": "remix",
+   "base": "R-001",
+   "title": "写成一篇接力教程",
+   "by": "木木",
+   "login": "devin-ai-integration[bot]",
+   "source": {
+    "repo_url": "https://github.com/LCYLYM/pass-the-fire-test-3",
+    "commit": "5a9a50110c99b414a3c75da742a4b2f9ae63c77e"
+   },
+   "letter": {
+    "at": "教程前两节写完了，已经讲清楚为什么先做能打开的小网页、为什么半成品值得被接。",
+    "pit": "别补成泛泛的编程教程，重点要一直放在“半成品怎么被别人接下去”。",
+    "next": "第三节还没写完；想改成一份分享 PPT"
+   },
+   "wishes": [
+    "第三节还没写完",
+    "想改成一份分享 PPT"
+   ],
+   "wish_by": "生鱼安乐",
+   "fills": "想写成一篇教程",
+   "form": "文章",
+   "id": "R-003",
+   "ref": "github:LCYLYM/pass-the-fire#2/7249125349",
+   "at": "2026-11-29T01:57:56Z",
+   "prev": "f5709521611b3c28f946624ed9d185d4aa75d731a84770ce04b6b38da4af6f72",
+   "hash": "5f0b79dff6035ddadbd7dfab4be04337b3da8b54c19cc364fa0561f9c7f26f00"
+  },
+  {
+   "kind": "remix",
+   "base": "R-002",
+   "title": "改成周末分享海报",
+   "by": "阿哲",
+   "login": "devin-ai-integration[bot]",
+   "source": {
+    "repo_url": "https://github.com/LCYLYM/pass-the-fire-test-4",
+    "commit": "71c260fecd6748094da92510f83930a9072371b9"
+   },
+   "letter": {
+    "at": "分享海报的 SVG 源文件做好了，晴天和雨天两条文案都在画面上。",
+    "pit": "poster.svg 就是源文件也是预览图，别只导成一张不能再改的 PNG。",
+    "next": "想补英文版文案；想压缩底部使用步骤"
+   },
+   "wishes": [
+    "想补英文版文案",
+    "想压缩底部使用步骤"
+   ],
+   "wish_by": "生鱼安乐",
+   "fills": "想要一张分享海报",
+   "form": "海报",
+   "id": "R-004",
+   "ref": "github:LCYLYM/pass-the-fire#2/7249126072",
+   "at": "2026-11-29T01:58:00Z",
+   "prev": "5f0b79dff6035ddadbd7dfab4be04337b3da8b54c19cc364fa0561f9c7f26f00",
+   "hash": "f5f62d0c7f5bd8d2e921d20877078738cd6b1eee1ece6021bfb95853fdf2bf70"
+  },
+  {
+   "kind": "remix",
+   "base": "R-003",
+   "title": "改成分享PPT大纲",
+   "by": "南风",
+   "login": "devin-ai-integration[bot]",
+   "source": {
+    "repo_url": "https://github.com/LCYLYM/pass-the-fire-test-5",
+    "commit": "87aa87ea1e04f40e42403c4f73d6a2fb35f9002e"
+   },
+   "letter": {
+    "at": "Marp PPT 的五页骨架写好了，已经能讲清楚网页、文章、海报怎样互相改形。",
+    "pit": "第 4 页一定要补真实星图截图，不然别人不知道传火链长什么样。",
+    "next": "想补真实星图截图；想导出 PDF 版"
+   },
+   "wishes": [
+    "想补真实星图截图",
+    "想导出 PDF 版"
+   ],
+   "form": "PPT",
+   "id": "R-005",
+   "ref": "github:LCYLYM/pass-the-fire#2/7249126824",
+   "at": "2026-11-29T01:58:04Z",
+   "prev": "f5f62d0c7f5bd8d2e921d20877078738cd6b1eee1ece6021bfb95853fdf2bf70",
+   "hash": "dda8cba9545a7079523c35aee5c9c18dd8c50cac476679f7446352a9966e707b"
+  }
+ ],
+ "head": "dda8cba9545a7079523c35aee5c9c18dd8c50cac476679f7446352a9966e707b",
+ "archived_at": "2026-11-29T01:58:27Z"
+}
