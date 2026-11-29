@@ -392,10 +392,10 @@ function controls() {
   $('demo').onclick = showDemo;
   $('load').onclick = () => {
     const raw = $('repo').value.trim();
-    const isGC = /^https?:\/\/gitcode\.com\//i.test(raw) || /^gitcode:/i.test(raw);
+    const isGC = /^https?:\/\/(?:gitcode|atomgit)\.com\//i.test(raw) || /^(?:gitcode|atomgit):/i.test(raw);
     const repo = (raw || (CONFIG.gitcodeHub || HUB))
-      .replace(/^https?:\/\/(?:github|gitcode)\.com\//i, '')
-      .replace(/^(?:github|gitcode):/i, '')
+      .replace(/^https?:\/\/(?:github|gitcode|atomgit)\.com\//i, '')
+      .replace(/^(?:github|gitcode|atomgit):/i, '')
       .replace(/\/+$/, '');
     const issue = $('issue').value.trim();
     if (!P.REPO_SLUG_RE.test(repo) || !/^\d+$/.test(issue)) return say('还差仓库地址和 issue 编号。');
@@ -492,7 +492,7 @@ function toData(meta, list) {
   for (const n of nodes) if (n.graft && !ids.has(n.graft)) n.graft = null;
   return { title: String(meta.title || '').slice(0, 16), quote: meta.quote || null, quoteBy: meta.quoteBy || null, curated: !!meta.curated, nodes, slots };
 }
-function normalizeHost(h) { return h === 'gitcode' ? 'gitcode' : 'github'; }
+function normalizeHost(h) { return (h === 'gitcode' || h === 'atomgit') ? 'gitcode' : 'github'; }
 function issueApiBase(repo, host = 'github') {
   return normalizeHost(host) === 'gitcode'
     ? `https://api.gitcode.com/api/v5/repos/${repo}`

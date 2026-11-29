@@ -442,7 +442,7 @@ def archive(host, out_dir, log=print, dry_run=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True, help="登记处仓库 owner/name")
-    ap.add_argument("--host", choices=["github", "gitcode"], default="github")
+    ap.add_argument("--host", choices=["github", "gitcode", "atomgit"], default="github")
     ap.add_argument("--out", default=str(ROOT / "registry"))
     ap.add_argument("--verify", action="store_true", help="只复算现有存档的哈希链")
     ap.add_argument("--dry-run", action="store_true", help="只打印，不写文件")
@@ -453,8 +453,9 @@ def main():
         for name, b in bad:
             print(f"{name}: {'对得上' if not b else '在 ' + b + ' 处断了'}")
         sys.exit(1 if any(b for _, b in bad) else 0)
-    token = os.environ.get("GITHUB_TOKEN" if a.host == "github" else "GITCODE_TOKEN")
-    host = (GitHub if a.host == "github" else GitCode)(a.repo, token)
+    is_gh = a.host == "github"
+    token = os.environ.get("GITHUB_TOKEN") if is_gh else (os.environ.get("GITCODE_TOKEN") or os.environ.get("ATOMGIT_TOKEN"))
+    host = (GitHub if is_gh else GitCode)(a.repo, token)
     n = archive(host, out, dry_run=a.dry_run)
     print(f"新收 {n} 条" + ("（dry-run，未写文件）" if a.dry_run else ""))
 

@@ -122,8 +122,8 @@ python3 tools/registry/archive.py --repo hub/pass-the-fire --verify
 
 ## 两个平台
 
-传火同时维护 **GitCode（默认推荐，国内访问快、小白友好）** 和 **GitHub** 两个公开登记处仓库：
+传火同时维护 **GitCode / AtomGit（默认推荐，国内访问快、小白友好；`gitcode.com` 与 `atomgit.com` 底层同源互通）** 和 **GitHub** 两个公开登记处仓库：
 
-- 作品可以放在 GitCode、GitHub 或任意公开 git 仓库，`relay.py check` 会对 GitCode 和 GitHub 均做真实公开性与提交核对。
-- 登记处两端互通：在 GitCode 登记处开的火种 `ref` 以 `gitcode:` 开头，在 GitHub 登记处开的火种 `ref` 以 `github:` 开头；星图网页直接跨域读取两端接口，每日存档 `archive.yml` 也会统一抓取两端 issue 写入同一份 `registry/` 哈希链。
+- 作品可以放在 GitCode、AtomGit、GitHub 或任意公开 git 仓库，`relay.py check` 会对 GitCode、AtomGit 和 GitHub 均做真实公开性与提交核对。
+- 登记处两端互通：在 GitCode 或 AtomGit 登记处开的火种 `ref` 统一归一化为 `gitcode:` 开头（避免同一条链在两域名下分裂），在 GitHub 登记处开的火种 `ref` 以 `github:` 开头；星图网页与 `relay.py` 均直接接受 `gitcode` 和 `atomgit` 链接与参数，每日存档 `archive.yml` 也会统一抓取两端 issue 写入同一份 `registry/` 哈希链。
 - 同一个火种只在一个平台登记，避免同一条链两头分叉。

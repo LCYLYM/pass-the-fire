@@ -40,6 +40,7 @@ STATE_DIR = Path(os.environ.get("PTF_STATE_DIR") or (Path.home() / ".pass-the-fi
 HUB = json.loads(HUB_FILE.read_text(encoding="utf-8"))
 GITHUB_API = os.environ.get("PTF_GITHUB_API", "https://api.github.com").rstrip("/")
 GITCODE_API = os.environ.get("PTF_GITCODE_API", "https://api.gitcode.com/api/v5").rstrip("/")
+ATOMGIT_API = os.environ.get("PTF_ATOMGIT_API", "https://api.atomgit.com/api/v5").rstrip("/")
 RAW_BASE = os.environ.get("PTF_RAW_BASE", "https://raw.githubusercontent.com").rstrip("/")
 
 REL = Path(".relay")
@@ -86,7 +87,25 @@ def sh(*cmd):
 
 
 def normalize_host(h):
-    return "gitcode" if h == "gitcode" else "github"
+    return "gitcode" if h in ("gitcode", "atomgit") else "github"
+
+
+def infer_init_host(explicit_host, repo_arg, prev_host, remote_url):
+    if explicit_host:
+        return normalize_host(explicit_host)
+    if repo_arg:
+        if repo_arg == hub_repo_for("gitcode"):
+            return "gitcode"
+        if repo_arg == hub_repo_for("github"):
+            return "github"
+    if prev_host:
+        return normalize_host(prev_host)
+    if isinstance(remote_url, str):
+        if re.match(r"^https://(?:gitcode|atomgit)\.com/", remote_url):
+            return "gitcode"
+        if re.match(r"^https://github\.com/", remote_url):
+            return "github"
+    return default_hub_host()
 
 
 def configured_hubs():
@@ -114,12 +133,12 @@ def default_hub_host():
 
 
 def get(url, raw=False):
-    is_gc = url.startswith(GITCODE_API) or "api.gitcode.com" in url
+    is_gc = url.startswith(GITCODE_API) or url.startswith(ATOMGIT_API) or "api.gitcode.com" in url or "api.atomgit.com" in url
     headers = {"User-Agent": "pass-the-fire-skill"}
     if not is_gc:
         headers["Accept"] = "application/vnd.github+json"
     if is_gc:
-        gtok = os.environ.get("GITCODE_TOKEN")
+        gtok = os.environ.get("GITCODE_TOKEN") or os.environ.get("ATOMGIT_TOKEN") or os.environ.get("AG_TOKEN")
         if gtok and "access_token=" not in url:
             url += ("&" if "?" in url else "?") + "access_token=" + urllib.parse.quote(gtok)
     req = urllib.request.Request(url, headers=headers)
@@ -626,10 +645,10 @@ def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=
 
 
 def parse_issue_url(url):
-    m = re.match(r"^https://(github|gitcode)\.com/([^/]+/[^/]+)/issues/(\d+)(?:#(?:issuecomment-|note_|comment[-_])(\d+))?", url)
+    m = re.match(r"^https://(github|gitcode|atomgit)\.com/([^/]+/[^/]+)/issues/(\d+)(?:#(?:issuecomment-|note_|comment[-_])(\d+))?", url)
     if not m:
         return None
-    return m.group(1), m.group(2), int(m.group(3)), (int(m.group(4)) if m.group(4) else None)
+    return normalize_host(m.group(1)), m.group(2), int(m.group(3)), (int(m.group(4)) if m.group(4) else None)
 
 
 def cmd_find(args):
@@ -768,7 +787,7 @@ def cmd_init(args):
     ap.add_argument("--graft", action="append")
     ap.add_argument("--issue", type=int)
     ap.add_argument("--repo")
-    ap.add_argument("--host", choices=["github", "gitcode"])
+    ap.add_argument("--host", choices=["github", "gitcode", "atomgit"])
     ap.add_argument("--reset", action="store_true")
     a = ap.parse_args(args)
 
@@ -799,7 +818,7 @@ def cmd_init(args):
 
     if is_new_baton:
         prev_host = existing.get("issue", {}).get("host") if isinstance(existing.get("issue"), dict) else None
-        eff_host = a.host or ("gitcode" if a.repo and a.repo == hub_repo_for("gitcode") else (prev_host or "github"))
+        eff_host = infer_init_host(a.host, a.repo, prev_host, g["repo_url"])
         hub_repo = a.repo or (hub_repo_for("gitcode") if eff_host == "gitcode" else (existing.get("hub") or HUB.get("repo"))) or None
         seed_slug = a.seed or existing.get("seed")
         issue_entry = None
@@ -855,7 +874,7 @@ def cmd_init(args):
             rec["grafts"] = a.graft[:1]
         if a.issue is not None:
             prev_host = rec.get("issue", {}).get("host") if isinstance(rec.get("issue"), dict) else None
-            eff_host = a.host or ("gitcode" if a.repo and a.repo == hub_repo_for("gitcode") else (prev_host or "github"))
+            eff_host = infer_init_host(a.host, a.repo, prev_host, g["repo_url"])
             hub_repo = a.repo or (hub_repo_for("gitcode") if eff_host == "gitcode" else (rec.get("hub") or HUB.get("repo")))
             rec["issue"] = {"host": eff_host, "repo": hub_repo, "number": a.issue} if hub_repo else {"host": eff_host, "number": a.issue}
         lic = license_name()
@@ -964,18 +983,21 @@ def cmd_check(_):
             add(False, "读不到这个仓库：没公开，或者地址不对")
         except urllib.error.URLError:
             add(False, "没网，仓库是否公开、提交是否推送没核对")
-    elif re.match(r"^https://gitcode\.com/[^/]+/[^/]+$", g["repo_url"] or "") and g["commit"]:
-        # GitCode 查仓库信息要登录，但公开仓库的提交不登录也能读：读得到就说明仓库公开、提交已推上去
-        gc = g["repo_url"].split("gitcode.com/", 1)[1]
+    elif re.match(r"^https://(gitcode|atomgit)\.com/([^/]+/[^/]+)$", g["repo_url"] or "") and g["commit"]:
+        # GitCode / AtomGit 底层同源，查仓库信息要登录，但公开仓库的提交不登录也能读：读得到就说明仓库公开、提交已推上去
+        mg = re.match(r"^https://(gitcode|atomgit)\.com/([^/]+/[^/]+)$", g["repo_url"])
+        dom, gc = mg.group(1), mg.group(2)
+        label = "AtomGit" if dom == "atomgit" else "GitCode"
+        api = ATOMGIT_API if dom == "atomgit" else GITCODE_API
         try:
-            get(f"{GITCODE_API}/repos/{gc}/commits/{g['commit']}")
-            add(True, f"GitCode 上不登录也能看到提交 {g['commit'][:7]}：仓库是公开的，提交已经推上去了")
+            get(f"{api}/repos/{gc}/commits/{g['commit']}")
+            add(True, f"{label} 上不登录也能看到提交 {g['commit'][:7]}：仓库是公开的，提交已经推上去了")
         except urllib.error.HTTPError:
-            add(False, f"GitCode 上不登录看不到提交 {g['commit'][:7]}：仓库还没公开，或者还没推上去")
+            add(False, f"{label} 上不登录看不到提交 {g['commit'][:7]}：仓库还没公开，或者还没推上去")
         except urllib.error.URLError:
-            add(False, "连不上 GitCode，仓库是否公开、提交是否推送没核对")
+            add(False, f"连不上 {label}，仓库是否公开、提交是否推送没核对")
     elif g["repo_url"]:
-        add(False, "不是 GitHub 或 GitCode 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
+        add(False, "不是 GitHub、GitCode 或 AtomGit 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
     out({"pass": all(r["ok"] for r in res), "repo_url": g["repo_url"], "commit": g["commit"], "checks": res})
 
 
@@ -1049,14 +1071,14 @@ def cmd_number(args):
     ap.add_argument("target", help="登记评论的链接、火种 issue 链接或评论 id")
     ap.add_argument("--issue", type=int)
     ap.add_argument("--repo")
-    ap.add_argument("--host", choices=["github", "gitcode"])
+    ap.add_argument("--host", choices=["github", "gitcode", "atomgit"])
     a = ap.parse_args(args)
 
     if not (REL / "relay.json").exists():
         die("没有 .relay/relay.json，先跑 relay.py init")
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8"))
 
-    host = a.host or (rec.get("issue") or {}).get("host") or "github"
+    host = infer_init_host(a.host, a.repo, (rec.get("issue") or {}).get("host"), git_info()["repo_url"])
     repo = a.repo or (rec.get("issue") or {}).get("repo") or (hub_repo_for("gitcode") if host == "gitcode" else (rec.get("hub") or HUB.get("repo")))
     issue_num = a.issue if a.issue is not None else (rec.get("issue") or {}).get("number")
     cid = None
@@ -1220,6 +1242,11 @@ def cmd_env(_):
         urllib.request.urlopen("https://gitcode.com", timeout=6)
     except Exception:
         gitcode = False
+    atomgit = True
+    try:
+        urllib.request.urlopen("https://atomgit.com", timeout=6)
+    except Exception:
+        atomgit = False
     gh = False
     if shutil.which("gh"):
         r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
@@ -1229,13 +1256,24 @@ def cmd_env(_):
     if gc_bin:
         r = subprocess.run([gc_bin, "auth", "status", "--no-interactive"], capture_output=True, text=True)
         gc_logged = r.returncode == 0
+    ag_bin = shutil.which("ag")
+    ag_logged = False
+    if ag_bin:
+        try:
+            r = subprocess.run([ag_bin, "auth", "status"], capture_output=True, text=True, timeout=10)
+            ag_logged = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ag_logged = False
     out({
         "git": bool(shutil.which("git")),
         "gitcode_cli": bool(gc_bin),
         "gitcode_logged_in": gc_logged,
+        "ag_cli": bool(ag_bin),
+        "ag_logged_in": ag_logged,
         "gh_logged_in": gh,
         "online": online,
         "gitcode_online": gitcode,
+        "atomgit_online": atomgit,
         "remote": git_info()["repo_url"],
         "in_repo": sh("git", "rev-parse", "--is-inside-work-tree") == "true",
         "default_host": default_hub_host(),

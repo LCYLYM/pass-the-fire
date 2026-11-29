@@ -34,15 +34,23 @@
 
 每一步要执行的命令，先给用户看，说可以再跑。
 
-1. 跑 `python3 scripts/relay.py env`：看有没有 git、`gitcode` / `gh`、能不能连上 GitCode 和 GitHub、当前目录有没有远端仓库。
+1. 跑 `python3 scripts/relay.py env`：看有没有 git、`gitcode` / `ag` / `gh`、能不能连上 GitCode（AtomGit）和 GitHub、当前目录有没有远端仓库。
 2. 没有 git：告诉用户去装（Windows 装 Git for Windows，Mac 在终端里输 `git` 会提示安装），装好再继续。
 3. 作品还不在一个文件夹里：帮他建一个，把作品和一个 README 放进去。非代码作品按 [works.md](works.md) 放原文件和预览。
 4. 先在本地存一版：`git init`、`git add .`、`git commit -m "第一版"`。
 5. 建公开仓库，推上去：
-   - **GitCode（默认推荐）**：有 `gitcode` CLI 就 `gitcode repo create <名字> --public --no-interactive`；没有就打开 gitcode.com，注册登录，新建仓库，选「公开」（不要勾「初始化 README」，本地已经有了），照页面给的推送命令推上去。
+   - **GitCode / AtomGit（默认推荐）**：有 `gitcode` CLI 就 `gitcode repo create <名字> --public --no-interactive`（配置凭据可跑 `gitcode auth setup-git`）；只有 `ag` CLI 就 `ag repo create <owner>/<名字> --public`；都没有就打开 gitcode.com，注册登录，新建仓库，选「公开」（不要勾「初始化 README」，本地已经有了），照页面给的推送命令推上去。
    - **GitHub（习惯 GitHub 的用户）**：有 `gh` 就 `gh repo create <名字> --public --source . --push`；没有就在 github.com 新建公开仓库，按页面给的命令推。
    - 推送要密码时，按平台提示用访问令牌，不是登录密码。令牌只在用户自己的终端里输，不要让用户把令牌贴进对话。
 6. 接着走 SKILL.md 里的「存个档 / 放火种」：写信、`relay.py check`、生成登记正文，发到对应平台登记处。
+
+## 如果环境里装的是 `ag` CLI（AtomGit / 容器环境防坑）
+
+部分 Linux 容器或云开发环境预装的是旧版 AtomGit CLI `ag`（如 v0.7.2），与 `gitcode` CLI 有三处实测差异：
+
+1. **登录别用 heredoc**：`cat <<EOF | ag auth login --with-token --force` 会吞换行报错；让用户在自己的终端里用管道登录：`printf '%s' "$AG_TOKEN" | ag auth login --with-token --force`，再用 `ag auth status` 核对。
+2. **登录后 `git push` 仍可能缺凭据**：`ag` 把令牌存在 `~/.config/ag-cli/token.json`，不会自动配置 git 凭据。如果已装新版 `gitcode`，跑 `gitcode auth setup-git`；只有 `ag` 且 `git push` 报 `could not read Username for 'https://atomgit.com'` 时，可让用户在终端用一次性临时 `GIT_ASKPASS` 注入（运行时从 `~/.config/ag-cli/token.json` 读 `user` 和 `access_token`，脚本权限 `700`、用完 `trap` 删除，严禁把令牌写进仓库或对话）。
+3. **`ag issue create` 成功时仍可能打印 `API error: 200 OK`**：只要输出里包含 `html_url` 和 `number` 的 JSON，就代表火种已经建好了，**千万不要重试**（重试会建出重复 issue），直接把里面的 `html_url` 传给 `relay.py number`。发接棒评论用 `ag issue comment create <owner/repo> <编号> -b "..."`。
 
 ## 说话
 
