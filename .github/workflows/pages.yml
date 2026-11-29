@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   deploy:
+    # 私有研发仓也会带这份模板；Pages 只在公开成品仓跑，避免私有仓每次 push 都红。
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     environment:
       name: github-pages
