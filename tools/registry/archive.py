@@ -39,7 +39,7 @@ IPV4_RE = re.compile(r"^\d+(?:\.\d+){3}$")
 FORBIDDEN_URL_RE = re.compile(r"[\x00-\x1f\x7f\s@?#\\;|&$`'\"<>]")
 FORBIDDEN_PATH_RE = re.compile(r"[\x00-\x1f\x7f\\;|&$`'\"<>?*]")
 MAX_BODY = 20000
-TEXT_LIMITS = {"title": 40, "by": 20, "wish_by": 20, "fills": 16, "quote": 40}
+TEXT_LIMITS = {"title": 40, "by": 20, "wish_by": 20, "fills": 16, "quote": 40, "form": 8}
 
 
 def now():
@@ -244,6 +244,7 @@ def clean(p, login):
         "wishes": [w.strip()[:16] for w in p.get("wishes", []) if isinstance(w, str) and w.strip()][:3] if isinstance(p.get("wishes"), list) else [],
         "wish_by": s(p.get("wish_by"), TEXT_LIMITS["wish_by"]),
         "fills": s(p.get("fills"), TEXT_LIMITS["fills"]),
+        "form": s(p.get("form"), TEXT_LIMITS["form"]),
         "grafts": [g for g in p.get("grafts", []) if isinstance(g, str) and NODE_ID.match(g)][:1] if isinstance(p.get("grafts"), list) else [],
     }
     return {k: v for k, v in rec.items() if v not in (None, [], {})}

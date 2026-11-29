@@ -137,6 +137,14 @@ function draw(g, F, S) {
     const s = n.r * .62 * clamp(n.age / .25) * pump * st.sc;
     g.globalAlpha = F.dim(n); flame(g, x, y + s * .12, s, T, n.jit * 40, RED, n.kind === 'remix' ? GREEN : INK); g.globalAlpha = 1;
   }
+  // ---- 替人实现了愿望：圆的右上角盖一个红章，里面一个勾
+  for (const n of nodes) {
+    if (!n.on || !n.wish || n.age < .3) continue; const st = n.st, e = back(clamp((n.age - .3) / .35));
+    const mr = Math.max(n.r * .3, 8 * hw) * e, mx = n.px + st.ox + n.r * .74, my = n.py + st.oy - n.r * .74;
+    g.globalAlpha = F.dim(n); g.fillStyle = rgba(RED); g.strokeStyle = rgba(PAPER); g.lineWidth = Math.max(mr * .22, 1.5 * hw);
+    g.beginPath(); g.arc(mx, my, mr, 0, 6.29); g.fill(); g.stroke();
+    g.lineWidth = Math.max(mr * .2, 1.2 * hw); g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath(); g.moveTo(mx - mr * .45, my + mr * .02); g.lineTo(mx - mr * .1, my + mr * .36); g.lineTo(mx + mr * .48, my - mr * .32); g.stroke(); g.lineCap = 'butt'; g.globalAlpha = 1;
+  }
 
   // ---- 火沿着线走：接力时红点从上一棒走到这一棒；高潮以后一拍往外走一代
   const front = post && !F.cold ? (t / C.B) % (Math.floor(X.D) + 2) : -9;
@@ -162,13 +170,14 @@ function draw(g, F, S) {
   // ---- 高潮那一拍：三圈红色同心圆从火种荡开
   if (post) for (let i = 0; i < 3; i++) { const tt = t - i * .13; if (tt <= 0 || tt > 1.1) continue; g.strokeStyle = rgba(RED, (1 - tt / 1.1) * .8); g.lineWidth = (3 - 1.8 * tt) * hw; g.beginPath(); g.arc(0, 0, lerp(root.r, R * 1.5, easeOut(tt / 1.1)), 0, 6.29); g.stroke(); }
 
-  // ---- 屏幕上固定的：十字校准点、色标（黑 = 接着做，绿 = 改成自己的，虚线 = 空位）
+  // ---- 屏幕上固定的：十字校准点、色标（黑 = 接着做，绿 = 改成自己的，虚线 = 空位，红章 = 有人想要的）
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = rv;
   const cross = (x, y, s) => { g.strokeStyle = rgba(INK, .75); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x - s, y); g.lineTo(x + s, y); g.moveTo(x, y - s); g.lineTo(x, y + s); g.stroke(); };
   cross(W - 76, 300, 20); cross(76, H - 352, 20);
   const sx = 86, sy = H - 520; g.fillStyle = rgba(INK); g.beginPath(); g.arc(sx, sy, 13, 0, 6.29); g.fill(); g.fillStyle = rgba(GREEN); g.beginPath(); g.arc(sx, sy + 38, 13, 0, 6.29); g.fill();
   g.strokeStyle = rgba(INK, .8); g.lineWidth = 1.5; g.setLineDash([4, 3]); g.beginPath(); g.arc(sx, sy + 76, 13, 0, 6.29); g.stroke(); g.setLineDash([]);
-  g.font = `18px ${SANS}`; g.textAlign = 'left'; g.fillStyle = rgba(DIM); g.fillText('接着做', sx + 26, sy + 6); g.fillText('改成自己的', sx + 26, sy + 44); g.fillText('还空着', sx + 26, sy + 82);
+  g.fillStyle = rgba(RED); g.beginPath(); g.arc(sx, sy + 114, 9, 0, 6.29); g.fill(); g.strokeStyle = rgba(PAPER); g.lineWidth = 2; g.lineCap = 'round'; g.beginPath(); g.moveTo(sx - 4, sy + 114); g.lineTo(sx - 1, sy + 117); g.lineTo(sx + 4.5, sy + 111); g.stroke(); g.lineCap = 'butt';
+  g.font = `18px ${SANS}`; g.textAlign = 'left'; g.fillStyle = rgba(DIM); g.fillText('接着做', sx + 26, sy + 6); g.fillText('改成自己的', sx + 26, sy + 44); g.fillText('还空着', sx + 26, sy + 82); g.fillText('有人想要的', sx + 26, sy + 120);
   g.globalAlpha = 1;
 }
 
@@ -180,7 +189,7 @@ function anchor(n, S, k = 0) {
 function labels(g, F, S, { boxes }) {
   const W = X.W, H = X.H, V = X.V; if (!V) return;
   const O = { x: -V.fx * V.z + V.ox, y: -V.fy * V.z + V.oy };
-  boxes.push({ x: 60, y: H - 545, w: 150, h: 120 });
+  boxes.push({ x: 60, y: H - 545, w: 150, h: 160 });
   for (const n of [...S.nodes, ...S.slots]) if (n.sx != null && (n.on || n.a > 0)) boxes.push({ x: n.sx - n.sh, y: n.sy - n.sh, w: 2 * n.sh, h: 2 * n.sh });
   const put = (s, size, n, a, col, weight = 400) => {
     if (a <= 0 || n.sx == null) return; g.font = `${weight} ${size}px ${SANS}`; const w = g.measureText(s).width, h = size + 8;

@@ -1,11 +1,11 @@
 ---
 name: pass-the-fire
-description: 传火。把做到一半的项目存成一封信放出去，让陌生人接着做、改成自己的，每接一棒在星图上亮一颗。用户说「存个档」「放火种」「接 某某 R-001」「把 R-004 的某功能搬过来」「做完了帮我登记」「做张卡 / 做个视频」时使用；也用于帮新手把项目整理到能交出去的底线（能跑、能读、能接）。
+description: 传火。把做到一半的作品存成一封信放出去，让陌生人接着做、改成自己的，每接一棒在星图上亮一颗。作品可以是代码、网页、文章、博客、PPT、文档、视频、海报、用 AI 做的小玩意。用户说「存个档」「放火种」「接 某某 R-001」「把 R-004 的某功能搬过来」「做完了帮我登记」「做张卡 / 做个视频」时使用；也用于带新手选账号、建仓库，把作品整理到能交出去的底线（能打开、能读、能接）。
 ---
 
 # 传火
 
-一个小作品做到一半，放在那里；陌生人一棒一棒把它接下去、改出去。
+一个小作品做到一半，放在那里；陌生人一棒一棒把它接下去、改出去。代码可以，文章、PPT、视频、设计也可以，见 [references/works.md](references/works.md)。
 
 ## 先守的三条（不可关闭）
 
@@ -15,20 +15,21 @@ description: 传火。把做到一半的项目存成一封信放出去，让陌�
 
 ## 开始之前
 
-跑 `python3 scripts/relay.py env`，看有没有 git、gh、网络。
+跑 `python3 scripts/relay.py env`，看有没有 git、gh、能不能连上 GitHub 和 GitCode、当前目录有没有远端仓库。
 
-- 都有：走完整流程。
+- 第一次用、没有远端仓库：先问一句「你有 GitHub 或 GitCode 的账号吗？平时在哪个工具里写东西？」。新手、没账号、本来用 GitCode、或者在华为码道（CodeArts）、果办（OfficeAce）等国内工具里做的，建议把作品放 GitCode。一步一步怎么带，见 [references/start.md](references/start.md)。
+- 登记处目前在 GitHub，发登记评论要 GitHub 账号；作品放在 GitCode 不受影响。没有 GitHub 账号的，把评论全文交给他，告诉他可以请人代发，`by` 写他自己的名字。
 - 缺哪样，就告诉用户那一步怎么自己做（比如把评论全文给他，告诉他贴到哪个 issue 下面），其余照常。
 
 ## 四件事
 
 ### 「存个档」「放火种」
 
-1. 看真实的 git 状态和最近的改动，读 README 和入口文件。不看就不写。
-2. 跑 `scripts/relay.py init`（放火种不带 `--base`；接棒带 `--base R-xxx --seed <slug> --issue <火种 issue 编号>`，会自动创建新接棒身份并清空未修改的上一棒信模板），再按 [references/letter.md](references/letter.md) 写 `.relay/letter.md`。写好给用户看，问改不改。
-3. 没有 git、没有许可证、没有远端仓库：问过用户再补（许可证建议 MIT）。
+1. 看真实的 git 状态和最近的改动，读 README 和入口文件（文章读原稿，PPT 和文档看目录和 PDF，视频看分镜和字幕）。不看就不写。
+2. 跑 `scripts/relay.py init`（放火种不带 `--base`；接棒带 `--base R-xxx --seed <slug> --issue <火种 issue 编号>`，会自动创建新接棒身份并清空未修改的上一棒信模板；不是代码的作品加 `--form 文章` 这样的一句话说明是什么），再按 [references/letter.md](references/letter.md) 写 `.relay/letter.md`。写好给用户看，问改不改。
+3. 没有 git、没有许可证、没有远端仓库：问过用户再补（代码建议 MIT，文章、PPT、视频、设计建议 CC BY 4.0）。
 4. 用户贴进来的评论（有人许愿），整理进「剩下的，交给你」，带上许愿人的名字。
-5. 新手项目先过一遍 [references/baseline.md](references/baseline.md)：能跑、能读、能接。只指出最影响别人接手的三件事，帮他做完，不顺手大改。
+5. 新手项目先过一遍 [references/baseline.md](references/baseline.md)：能跑（不是代码的，就是能打开）、能读、能接。只指出最影响别人接手的三件事，帮他做完，不顺手大改。
 6. 放火种：先把代码和 `.relay/` 提交并推上去，跑 `relay.py check` 确认通过，再用 `relay.py seed-issue` 生成 issue 正文（自动绑定当前已提交的 `HEAD`），给用户看，同意后在登记处开 issue（`gh issue create --repo <hub> --title "火种：名字" --body-file -`），或者把全文和登记处链接给用户自己开；开完后跑 `relay.py number <issue 链接>` 拿到当天也能打开的稳定星图链接。
 
 ### 「接 猫猫记账本 R-001」
@@ -55,6 +56,12 @@ description: 传火。把做到一半的项目存成一封信放出去，让陌�
 
 `relay.py card` 给出星图链接（三种画法）。打开以后「存图」是封面，「录视频」是带配乐的视频。要逐帧精确、能换音乐的视频，见 [references/share.md](references/share.md)。
 
+## 技能和登记处，分开看
+
+- 技能（这个文件夹）只带流程和一个标准库脚本：怎么问、怎么写信、怎么检查、怎么生成登记正文。它很小，装在用户的 AI 工具里。
+- 登记处（`references/hub.json` 指向的公开仓库）放的是会变的和大的东西：所有登记的 issue、每天的存档 `registry/`、星图网页、配乐、视频渲染工具。技能要用时去读（`relay.py find` 读存档和评论，`relay.py card` 给星图链接），不往技能里塞。
+- 打包技能交出去时，整个文件夹不超过 30 个文件、40 MB。现在是一个 `SKILL.md`、一个脚本和十份参考，新内容优先写进已有的参考文件，图片、音乐、网页一律留在登记处仓库。
+
 ## 项目里留下什么
 
 `.relay/relay.json`：这一棒是谁、接的哪一棒、哪个火种、代码在哪个提交、什么许可、遵循什么（`follows`）。`.relay/letter.md`：信。两样都提交进项目仓库；登记处 issue 下的评论是同一份内容的公开副本，登记处每天把评论存档（`registry/`），issue 关了也丢不了。
@@ -64,6 +71,9 @@ description: 传火。把做到一半的项目存成一封信放出去，让陌�
 用户听到的是：火种、一棒、信、位子、亮了、接住了、改成了自己的。不说节点、fork、上链、入库。不加 emoji，不用感叹号，不总结自己做了什么。读信时自己说的话不超过 120 字。
 
 ## 扩展参考（按需读取）
+
+- 第一次用、选账号、建仓库、推上去：[references/start.md](references/start.md)
+- 文章、PPT、视频、设计这类作品怎么放、怎么接、用什么许可：[references/works.md](references/works.md)
 
 - 登记协议、JSON 字段、哈希链与「记录者」续链：[references/protocol.md](references/protocol.md)
 - 星图三种画法规范与新增画法接口：[references/styles.md](references/styles.md)

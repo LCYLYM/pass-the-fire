@@ -252,6 +252,7 @@ def clean_node(p, login, nid, ref=None, issue_num=None, comment_id=None, live=Fa
         "wishes": [w.strip()[:16] for w in p.get("wishes", []) if isinstance(w, str) and w.strip()][:3] if isinstance(p.get("wishes"), list) else [],
         "wish_by": clean_str(p.get("wish_by"), 20),
         "fills": clean_str(p.get("fills"), 16),
+        "form": clean_str(p.get("form"), 8),
         "grafts": [g for g in p.get("grafts", []) if isinstance(g, str) and NODE_ID.match(g)][:1] if isinstance(p.get("grafts"), list) else [],
         "ref": node_ref,
         "issue": node_issue,
@@ -638,7 +639,7 @@ def cmd_find(args):
 # ---------------------------------------------------------------- 项目里的记录
 def git_info():
     url = sh("git", "config", "--get", "remote.origin.url") or sh("git", "remote", "get-url", "origin")
-    m = re.match(r"^(?:git@|https://)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?$", url)
+    m = re.match(r"^(?:git@|https://(?:[^@/]+@)?)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?$", url)  # 带令牌的 https 远端也认，令牌不带出去
     candidate_url = f"https://{m.group(1)}/{m.group(2)}" if m else url
     repo_url = normalize_repo_url(candidate_url)
     head = clean_commit(sh("git", "rev-parse", "HEAD"))
@@ -657,6 +658,10 @@ def license_name():
     for f in ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"):
         if Path(f).exists():
             head = Path(f).read_text(encoding="utf-8", errors="ignore")[:400]
+            flat = re.sub(r"[\s-]", "", head.lower())
+            if "creativecommons" in flat and "attribution" in flat:  # 文章、PPT、视频、设计常用 CC
+                tag = "CC BY" + ("-NC" if "noncommercial" in flat else "") + ("-SA" if "sharealike" in flat else "") + ("-ND" if "noderivatives" in flat else "")
+                return tag + (" 4.0" if "4.0" in head else "")
             for name in ("MIT", "Apache", "GPL", "BSD", "MPL", "Unlicense", "CC0"):
                 if name.lower() in head.lower():
                     return name
@@ -680,6 +685,7 @@ def cmd_init(args):
     ap.add_argument("--wish-by", dest="wish_by")
     ap.add_argument("--fills")
     ap.add_argument("--follows")
+    ap.add_argument("--form", help="作品是什么：网页、小程序、文章、PPT、视频、海报……8 字以内")
     ap.add_argument("--graft", action="append")
     ap.add_argument("--issue", type=int)
     ap.add_argument("--repo")
@@ -733,6 +739,7 @@ def cmd_init(args):
             "wish_by": a.wish_by if kind != "seed" else None,
             "fills": a.fills if kind != "seed" else None,
             "follows": a.follows,
+            "form": a.form,
             "grafts": a.graft[:1] if a.graft else None,
             "license": license_name(),
             "source": source_meta or None,
@@ -758,7 +765,7 @@ def cmd_init(args):
             if a.kind == "seed" and rec.get("base"):
                 die("当前记录是接棒，不能把 --kind 改回 seed")
             rec["kind"] = a.kind
-        for field in ("title", "by", "name", "quote", "wish_by", "fills", "follows"):
+        for field in ("title", "by", "name", "quote", "wish_by", "fills", "follows", "form"):
             val = getattr(a, field)
             if val is not None:
                 rec[field] = val
@@ -847,6 +854,8 @@ def cmd_check(_):
         except (UnicodeDecodeError, OSError):
             continue
     add(not leaked, "没有发现密钥" if not leaked else "这些文件里像是有密钥：" + "、".join(leaked[:5]))
+    big = [f"{f}（{Path(f).stat().st_size // 1_000_000} MB）" for f in files if Path(f).is_file() and Path(f).stat().st_size > 50_000_000]
+    add(not big, "没有超过 50 MB 的文件" if not big else "这些文件太大，平台可能拒收，也不好接（视频放压缩过的成片，原始素材写进信里说去哪拿）：" + "、".join(big[:5]))
     env_tracked = [f for f in files if re.search(r"(^|/)\.env(\.|$)", f) and not f.endswith(".example")]
     add(not env_tracked, ".env 没有进仓库" if not env_tracked else "这些 .env 进了仓库：" + "、".join(env_tracked))
     g = git_info()
@@ -871,8 +880,18 @@ def cmd_check(_):
             add(False, "读不到这个仓库：没公开，或者地址不对")
         except urllib.error.URLError:
             add(False, "没网，仓库是否公开、提交是否推送没核对")
+    elif re.match(r"^https://gitcode\.com/[^/]+/[^/]+$", g["repo_url"] or "") and g["commit"]:
+        # GitCode 查仓库信息要登录，但公开仓库的提交不登录也能读：读得到就说明仓库公开、提交已推上去
+        gc = g["repo_url"].split("gitcode.com/", 1)[1]
+        try:
+            get(f"https://api.gitcode.com/api/v5/repos/{gc}/commits/{g['commit']}")
+            add(True, f"GitCode 上不登录也能看到提交 {g['commit'][:7]}：仓库是公开的，提交已经推上去了")
+        except urllib.error.HTTPError:
+            add(False, f"GitCode 上不登录看不到提交 {g['commit'][:7]}：仓库还没公开，或者还没推上去")
+        except urllib.error.URLError:
+            add(False, "连不上 GitCode，仓库是否公开、提交是否推送没核对")
     elif g["repo_url"]:
-        add(False, "不是 GitHub 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
+        add(False, "不是 GitHub 或 GitCode 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
     out({"pass": all(r["ok"] for r in res), "repo_url": g["repo_url"], "commit": g["commit"], "checks": res})
 
 
@@ -915,6 +934,7 @@ def payload():
         "wishes": [w[:16] for w in parts[SECTIONS[2]]][:3],
         "wish_by": clean_str(rec.get("wish_by"), 20),
         "fills": clean_str(rec.get("fills"), 16),
+        "form": clean_str(rec.get("form"), 8),
         "grafts": rec.get("grafts"),
     }
     p["letter"] = {k: v[:200] for k, v in p["letter"].items() if v}
@@ -1039,6 +1059,11 @@ def cmd_env(_):
         urllib.request.urlopen(GITHUB_API, timeout=6)
     except Exception:
         online = False
+    gitcode = True
+    try:
+        urllib.request.urlopen("https://gitcode.com", timeout=6)
+    except Exception:
+        gitcode = False
     gh = False
     if shutil.which("gh"):
         r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
@@ -1047,6 +1072,8 @@ def cmd_env(_):
         "git": bool(shutil.which("git")),
         "gh_logged_in": gh,
         "online": online,
+        "gitcode_online": gitcode,
+        "remote": git_info()["repo_url"],
         "in_repo": sh("git", "rev-parse", "--is-inside-work-tree") == "true",
         "hub": HUB.get("repo") or None,
     })

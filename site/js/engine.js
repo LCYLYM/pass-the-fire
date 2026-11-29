@@ -43,7 +43,7 @@ PTF.util = { SERIF, SANS, MONO, clamp, lerp, smooth, easeOut, easeIn, whip, back
 const DEMO = {
   demo: true, title: '猫猫记账本', quote: '导出卡住了，我不想再熬了。', quoteBy: '小周 · 周五 23:40',
   nodes: [
-    { id: 'R-001', base: null, kind: 'seed', by: '小周', title: '给两只猫记账的网页',
+    { id: 'R-001', base: null, kind: 'seed', by: '小周', title: '给两只猫记账的网页', form: '网页',
       letter: { at: '记账能用了，猫粮、疫苗、看病都能记。', pit: '数据只放在浏览器里，我不想要后端。', next: '导出没做完；iOS 上日期选择器有 bug。' } },
     { id: 'R-002', base: 'R-001', kind: 'continue', by: '阿柚', title: '多猫分开记', wish: '三猫家长',
       letter: { at: '三只猫各有各的账本了。', pit: '别碰 html2canvas，中文会变方块。', next: '每只猫的头像还是默认图。' } },
@@ -53,15 +53,16 @@ const DEMO = {
     { id: 'R-005', base: 'R-002', kind: 'continue', by: '阿哲', title: '疫苗到期提醒' },
     { id: 'R-006', base: 'R-002', kind: 'continue', graft: 'R-004', by: '阿杰', title: '把长图导出接了过来',
       letter: { at: '多猫分开记和长图导出，两样都有了。', pit: '两边存储结构不一样，我选了按猫分开存。', next: '长图里还没有合计。' } },
-    { id: 'R-007', base: 'R-001', kind: 'remix', by: '木木', title: '仓鼠版，像素风' },
-    { id: 'R-008', base: 'R-005', kind: 'continue', by: '阿哲', title: '打卡生成周报海报', wish: '柴犬阿福' },
-    { id: 'R-009', base: 'R-003', kind: 'remix', by: '老K', title: '改成养鱼日志' },
+    { id: 'R-007', base: 'R-001', kind: 'remix', by: '木木', title: '剪成一分钟的记账视频', form: '视频',
+      letter: { at: '用网页录屏剪了一条一分钟的视频，配了字。', pit: '工程文件和导出的成片都在仓库里，别只传成片。', next: '还没有英文字幕。' } },
+    { id: 'R-008', base: 'R-005', kind: 'continue', by: '阿哲', title: '打卡生成周报海报', form: '海报', wish: '柴犬阿福' },
+    { id: 'R-009', base: 'R-003', kind: 'remix', by: '老K', title: '写成一篇养宠记账的文章', form: '文章' },
     { id: 'R-010', base: 'R-006', kind: 'continue', by: '南风', title: '导出 PDF 账单' },
     { id: 'R-011', base: 'R-006', kind: 'continue', by: '小潮', title: '几只猫合并统计', wish: '路过的狸花' },
     { id: 'R-012', base: 'R-010', kind: 'continue', by: 'Lin', title: '账单加上手写签名',
       letter: { at: 'PDF 最后一页可以手写签名了。', pit: '签名用的是 canvas，别换成图片上传。', next: '有人想用嘴记账，我没做。' } }
   ],
-  slots: [{ on: 'R-012', text: '用语音记一笔' }, { on: 'R-007', text: '仓鼠版还没有图表' }, { on: 'R-009', text: '想分鱼缸记' }, { on: 'R-011', text: '想要暗色模式' }]
+  slots: [{ on: 'R-012', text: '用语音记一笔' }, { on: 'R-007', text: '视频还没有英文字幕' }, { on: 'R-009', text: '想做成一份 PPT' }, { on: 'R-011', text: '想要暗色模式' }]
 };
 function sample(n) { // 检查用：?sample=1 / 12 / 40
   const r = rng(7), names = ['阿柚', '豆豆爸', '林间', '阿哲', '阿杰', '木木', '老K', '南风', '小潮', 'Lin', '一一', '七月', '山海', '阿北', '栗子', '小满'];
@@ -420,7 +421,7 @@ function open(n) {
     : `<div class="id">${esc(n.id)}　${esc(n.by)}</div><h2>${esc(n.title)}</h2><dl>` +
       (l.at ? `<dt>我走到这里了</dt><dd>${esc(l.at)}</dd>` : '') + (l.pit ? `<dt>这个坑别踩</dt><dd>${esc(l.pit)}</dd>` : '') + (l.next ? `<dt>剩下的，交给你</dt><dd>${esc(l.next)}</dd>` : '') +
       (n.parent ? `<dt>接的是</dt><dd>${go(n.parent)}</dd>` : '') + (n.from ? `<dt>搬过来的</dt><dd>${go(n.from)}</dd>` : '') +
-      (n.wish ? `<dt>谁想要的</dt><dd>${esc(n.wish)}</dd>` : '') + (n.repo ? `<dt>代码</dt><dd class="repo">${esc(n.repo)}</dd>` : '') +
+      (n.wish ? `<dt>谁想要的</dt><dd>${esc(n.wish)}</dd>` : '') + (n.form ? `<dt>是什么</dt><dd>${esc(n.form)}</dd>` : '') + (n.repo ? `<dt>放在哪</dt><dd class="repo">${esc(n.repo)}</dd>` : '') +
       `</dl><div class="acts"><button data-copy="接 ${esc(data.title)} ${esc(n.id)}">接这一棒</button></div>`;
   $('drawer').classList.add('open');
 }

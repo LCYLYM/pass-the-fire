@@ -59,12 +59,13 @@
 | `title` | 是 | 这一棒做了什么，40 字以内 |
 | `base` | 是（火种除外） | 接的是哪一棒。找不到的不收 |
 | `kind` | 否 | `continue`（默认，接着做）或 `remix`（改成自己的） |
-| `source` | 应该填 | 代码在哪个仓库、哪个提交：`repo_url` 必须是合法的 `https://` 仓库地址，`commit` 必须是 7–40 位十六进制提交号（禁止分支名或参数注入），可选 `path` 必须是安全相对路径 |
+| `source` | 应该填 | 作品在哪个仓库、哪个提交（GitHub、GitCode 或其他公开的 git 托管都行）：`repo_url` 必须是合法的 `https://` 仓库地址，`commit` 必须是 7–40 位十六进制提交号（禁止分支名或参数注入），可选 `path` 必须是安全相对路径 |
 | `by` | 否 | 显示的名字，不填用账号名 |
 | `letter` | 否 | 信的三段：`at` 走到哪、`pit` 别踩的坑、`next` 剩下的 |
 | `wishes` | 否 | 留下的空位，最多三个，每个 16 字以内 |
 | `wish_by` | 否 | 替谁实现了愿望 |
 | `fills` | 否 | 填的是哪一个空位（写空位原文） |
+| `form` | 否 | 作品是什么，8 字以内：网页、文章、PPT、视频、海报……不填当作没说，星图照常画 |
 | `grafts` | 否 | 嫁接来源，只取第一个 |
 | `slug` `name` `quote` | 只用于火种 | 存档文件名 / 画面上的名字（16 字）/ 开场的一句原话 |
 
@@ -121,4 +122,4 @@ python3 tools/registry/archive.py --repo hub/pass-the-fire --verify
 
 ## 两个平台
 
-登记处当前放在 GitHub。存档脚本亦预留了 GitCode v5 兼容接口（`--host gitcode`）。同一个火种只在一个平台登记。
+登记处当前放在 GitHub，登记评论要用 GitHub 账号发。作品本身放哪都行，GitCode 上的作品 `relay.py check` 会匿名读一次提交来核对公开和推送。存档脚本预留了 GitCode v5 接口（`--host gitcode`），给以后在 GitCode 上开登记处用，还没在真实仓库上跑过。同一个火种只在一个平台登记。

@@ -140,6 +140,7 @@
       graft: grafts[0] || null,
       wish: cleanStr(p.wish_by, 20),
       fills: cleanStr(p.fills, 16),
+      form: cleanStr(p.form, 8),
       letter: hasLetter ? letter : null,
       wishes,
       source: src,
