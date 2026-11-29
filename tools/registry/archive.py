@@ -21,7 +21,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -31,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BLOCK = re.compile(r"^\s*/(seed|relay)\s*```(?:json)?\s*(.*?)```", re.S)
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 NODE_ID = re.compile(r"^R-\d{3,}$")
+HASH = re.compile(r"^[0-9a-f]{64}$")
 MAX_BODY = 20000
 TEXT_LIMITS = {"title": 40, "by": 20, "wish_by": 20, "fills": 16, "quote": 40}
 
@@ -194,6 +197,7 @@ def archive(host, out_dir, log=print):
         chains[c["slug"]] = c
     seen = {n["ref"] for c in chains.values() for n in c["nodes"]}
     by_issue = {(i["host"], i["repo"], i["number"]): c for c in chains.values() for i in c["issues"]}
+    start_heads = {slug: c.get("head") for slug, c in chains.items()}
     added = 0
 
     for issue in host.issues():
@@ -205,7 +209,8 @@ def archive(host, out_dir, log=print):
                 continue
             cont = p.get("continues") if isinstance(p.get("continues"), dict) else None
             if cont:
-                target = next((c for c in chains.values() if any(n["hash"] == cont.get("head") for n in c["nodes"])), None)
+                head = cont.get("head")
+                target = next((c for c in chains.values() if isinstance(head, str) and HASH.match(head) and head in {c.get("head"), start_heads.get(c["slug"])}), None)
                 if not target:
                     log(f"#{issue['number']} 要接的链找不到（head 对不上），跳过")
                     continue
@@ -264,6 +269,7 @@ def main():
     ap.add_argument("--host", choices=["github", "gitcode"], default="github")
     ap.add_argument("--out", default=str(ROOT / "registry"))
     ap.add_argument("--verify", action="store_true", help="只复算现有存档的哈希链")
+    ap.add_argument("--dry-run", action="store_true", help="只打印和校验，不写 registry")
     a = ap.parse_args()
     out = Path(a.out)
     if a.verify:
@@ -273,6 +279,16 @@ def main():
         sys.exit(1 if any(b for _, b in bad) else 0)
     token = os.environ.get("GITHUB_TOKEN" if a.host == "github" else "GITCODE_TOKEN")
     host = (GitHub if a.host == "github" else GitCode)(a.repo, token)
+    if a.dry_run:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td) / "registry"
+            if out.exists():
+                shutil.copytree(out, tmp)
+            else:
+                tmp.mkdir(parents=True)
+            n = archive(host, tmp)
+        print(f"新收 {n} 条（dry-run，未写入）")
+        return
     n = archive(host, out)
     print(f"新收 {n} 条")
 

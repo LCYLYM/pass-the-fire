@@ -38,8 +38,12 @@ function findChrome() {
     if (d.startsWith('chromium_headless_shell-')) for (const s of ['chrome-headless-shell-mac-arm64', 'chrome-headless-shell-mac-x64', 'chrome-headless-shell-linux64']) cands.push(path.join(pw, d, s, 'chrome-headless-shell'));
     if (d.startsWith('chromium-')) for (const s of ['chrome-mac-arm64', 'chrome-mac', 'chrome-linux']) cands.push(path.join(pw, d, s, s === 'chrome-linux' ? 'chrome' : 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'));
   }
+  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    for (const n of ['google-chrome', 'chrome', 'chromium', 'chromium-browser']) cands.push(path.join(dir, n));
+  }
   cands.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser');
-  const hit = cands.find(f => fs.existsSync(f));
+  const executable = f => { try { if (!fs.statSync(f).isFile()) return false; fs.accessSync(f, fs.constants.X_OK); return true; } catch { return false; } };
+  const hit = cands.find(executable);
   if (!hit) { console.error('找不到 Chrome。设一下环境变量 CHROME=Chrome 可执行文件的路径'); process.exit(1); }
   return hit;
 }
