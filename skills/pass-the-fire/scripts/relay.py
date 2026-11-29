@@ -43,10 +43,12 @@ GITHUB_API = os.environ.get("PTF_GITHUB_API", "https://api.github.com").rstrip("
 GITCODE_API = os.environ.get("PTF_GITCODE_API", "https://api.gitcode.com/api/v5").rstrip("/")
 ATOMGIT_API = os.environ.get("PTF_ATOMGIT_API", "https://api.atomgit.com/api/v5").rstrip("/")
 RAW_BASE = os.environ.get("PTF_RAW_BASE", "https://raw.githubusercontent.com").rstrip("/")
+GITCODE_RAW_BASE = os.environ.get("PTF_GITCODE_RAW_BASE", "https://raw.gitcode.com").rstrip("/")
+ATOMGIT_RAW_BASE = os.environ.get("PTF_ATOMGIT_RAW_BASE", "https://raw.atomgit.com").rstrip("/")
 HTTP_TIMEOUT = float(os.environ.get("PTF_HTTP_TIMEOUT", "20"))
 REGISTRY_TIMEOUT = float(os.environ.get("PTF_REGISTRY_TIMEOUT", "5"))
 NET_ERR = (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException)
-_REGISTRY_UNREACHABLE = False
+_UNREACHABLE_HOSTS = set()
 
 REL = Path(".relay")
 MAX_BODY = 20000
@@ -65,7 +67,39 @@ BLOCK = re.compile(r"^\s*/(seed|relay)\s*```(?:json)?\s*(.*?)```", re.S)
 SECTIONS = ["我走到这里了", "这个坑别踩", "剩下的，交给你"]
 REQUIRED_SECTIONS = [SECTIONS[0], SECTIONS[2]]
 PLACEHOLDER_LINE = re.compile(r"^(?:[.\-_*•…\s]+|todo)$", re.I)
-SECRET = re.compile(r"(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35})")
+SECRET = re.compile(
+    r"(AKIA[0-9A-Z]{16}"
+    r"|LTAI[0-9A-Za-z]{12,}"
+    r"|AKID[0-9A-Za-z]{32}"
+    r"|gh[pousr]_[A-Za-z0-9]{30,}"
+    r"|github_pat_[A-Za-z0-9_]{40,}"
+    r"|glpat-[A-Za-z0-9_-]{20,}"
+    r"|hf_[A-Za-z0-9]{20,}"
+    r"|sk-[A-Za-z0-9_-]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|AIza[0-9A-Za-z_-]{35}"
+    r"|https?://[^/\s:@\"']+:[^/\s:@\"']{8,}@(?:github|gitcode|atomgit|gitlab|gitee)\.com)"
+)
+SENSITIVE_FILE_RE = re.compile(
+    r"(?:^|/)(?:"
+    r"\.env(?:\.[^/]+)?"
+    r"|id_(?:rsa|dsa|ecdsa|ed25519)"
+    r"|\.(?:netrc|npmrc|pypirc|git-credentials)"
+    r"|\.aws/credentials"
+    r"|(?:token|auth|credentials|service[-_]?account)\.json"
+    r"|cookies\.txt"
+    r"|[^/]+\.(?:pem|key|p12|pfx|kdbx)"
+    r")$",
+    re.I,
+)
+SAFE_EXAMPLE_RE = re.compile(r"\.(?:example|sample|template|dist|pub)$", re.I)
+LOCAL_HOME_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(\[（：:])(?:/[Uu]sers/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\)"
+)
+CN_PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+CN_ID_RE = re.compile(r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)")
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
 def out(obj):
@@ -95,6 +129,16 @@ def normalize_host(h):
     return "gitcode" if h in ("gitcode", "atomgit") else "github"
 
 
+def url_host(repo_url):
+    if not isinstance(repo_url, str):
+        return None
+    if re.match(r"^https://(?:gitcode|atomgit)\.com/", repo_url):
+        return "gitcode"
+    if re.match(r"^https://github\.com/", repo_url):
+        return "github"
+    return None
+
+
 def infer_init_host(explicit_host, repo_arg, prev_host, remote_url):
     if explicit_host:
         return normalize_host(explicit_host)
@@ -105,11 +149,9 @@ def infer_init_host(explicit_host, repo_arg, prev_host, remote_url):
             return "github"
     if prev_host:
         return normalize_host(prev_host)
-    if isinstance(remote_url, str):
-        if re.match(r"^https://(?:gitcode|atomgit)\.com/", remote_url):
-            return "gitcode"
-        if re.match(r"^https://github\.com/", remote_url):
-            return "github"
+    rh = url_host(remote_url)
+    if rh:
+        return rh
     return default_hub_host()
 
 
@@ -139,8 +181,9 @@ def default_hub_host():
 
 def get(url, raw=False, timeout=None):
     is_gc = url.startswith(GITCODE_API) or url.startswith(ATOMGIT_API) or "api.gitcode.com" in url or "api.atomgit.com" in url
+    is_gh_api = not is_gc and (url.startswith(GITHUB_API) or "api.github.com" in url)
     headers = {"User-Agent": "pass-the-fire-skill"}
-    if not is_gc:
+    if is_gh_api:
         headers["Accept"] = "application/vnd.github+json"
     if is_gc:
         gtok = os.environ.get("GITCODE_TOKEN") or os.environ.get("ATOMGIT_TOKEN") or os.environ.get("AG_TOKEN")
@@ -148,7 +191,7 @@ def get(url, raw=False, timeout=None):
             url += ("&" if "?" in url else "?") + "access_token=" + urllib.parse.quote(gtok)
     req = urllib.request.Request(url, headers=headers)
     tok = os.environ.get("GITHUB_TOKEN")
-    if tok and not is_gc and (url.startswith(GITHUB_API) or "api.github.com" in url):
+    if tok and is_gh_api:
         req.add_header("Authorization", f"Bearer {tok}")
     with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT if timeout is None else timeout) as r:
         data = r.read().decode("utf-8")
@@ -162,10 +205,79 @@ def need_hub(hub_repo=None):
     return repo
 
 
-def registry_url(path, hub_repo=None, branch=None):
-    repo = hub_repo or HUB.get("repo")
+def registry_url(path, hub_repo=None, branch=None, host="github"):
+    h = host if host in ("github", "gitcode", "atomgit") else normalize_host(host)
     br = branch or HUB.get("branch", "main")
+    if h == "gitcode":
+        repo = hub_repo or hub_repo_for("gitcode")
+        return f"{GITCODE_RAW_BASE}/{repo}/raw/{br}/registry/{path}"
+    if h == "atomgit":
+        repo = hub_repo or hub_repo_for("gitcode")
+        return f"{ATOMGIT_RAW_BASE}/{repo}/raw/{br}/registry/{path}"
+    repo = hub_repo or hub_repo_for("github") or HUB.get("repo")
     return f"{RAW_BASE}/{repo}/{br}/registry/{path}"
+
+
+def registry_sources(preferred_host=None, hub_repo=None):
+    """按目标平台决定存档源顺序：GitCode/AtomGit 优先直走 raw.gitcode.com，不碰 GitHub raw。"""
+    gc_cfg = hub_repo_for("gitcode")
+    gh_cfg = hub_repo_for("github") or HUB.get("repo")
+    gc_repo = hub_repo if (preferred_host in ("gitcode", "atomgit") and hub_repo and hub_repo != gh_cfg) else gc_cfg
+    gh_repo = hub_repo if (preferred_host in (None, "github") and hub_repo and hub_repo != gc_cfg) else gh_cfg
+    sources = []
+
+    def add_src(h, r):
+        if r and (h, r) not in sources:
+            sources.append((h, r))
+
+    if preferred_host in ("gitcode", "atomgit"):
+        if gc_repo:
+            add_src("gitcode", gc_repo)
+            add_src("atomgit", gc_repo)
+        elif gh_repo:
+            add_src("github", gh_repo)
+    elif preferred_host == "github":
+        add_src("github", gh_repo)
+        if gc_repo:
+            add_src("gitcode", gc_repo)
+            add_src("atomgit", gc_repo)
+    else:
+        first = default_hub_host()
+        if first == "gitcode" and gc_repo:
+            add_src("gitcode", gc_repo)
+            add_src("atomgit", gc_repo)
+            add_src("github", gh_repo)
+        else:
+            add_src("github", gh_repo)
+            if gc_repo:
+                add_src("gitcode", gc_repo)
+                add_src("atomgit", gc_repo)
+    return sources
+
+
+def fetch_registry_json(path, hub_repo=None, branch=None, host=None):
+    sources = registry_sources(preferred_host=host, hub_repo=hub_repo)
+    if not sources:
+        return None, "no_hub"
+    saw_unreachable = False
+    for raw_host, repo in sources:
+        if raw_host in _UNREACHABLE_HOSTS:
+            saw_unreachable = True
+            continue
+        try:
+            data = get(registry_url(path, hub_repo=repo, branch=branch, host=raw_host), timeout=REGISTRY_TIMEOUT)
+            if isinstance(data, dict):
+                return data, "ok"
+            _UNREACHABLE_HOSTS.add(raw_host)
+            saw_unreachable = True
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None, "missing"
+            saw_unreachable = True
+        except (*NET_ERR, json.JSONDecodeError):
+            _UNREACHABLE_HOSTS.add(raw_host)
+            saw_unreachable = True
+    return None, "unreachable" if saw_unreachable else "missing"
 
 
 # ---------------------------------------------------------------- 统一协议：解析、来源校验、跨 issue 排序与编号
@@ -408,20 +520,9 @@ def merge_live_comments(archived_nodes, issue_batches):
     return nodes
 
 
-def fetch_index(hub_repo=None, branch=None):
-    global _REGISTRY_UNREACHABLE
-    if _REGISTRY_UNREACHABLE:
-        return None
-    repo = hub_repo or HUB.get("repo")
-    if not repo:
-        return None
-    try:
-        return get(registry_url("index.json", hub_repo=repo, branch=branch), timeout=REGISTRY_TIMEOUT)
-    except urllib.error.HTTPError:
-        return None
-    except (*NET_ERR, json.JSONDecodeError):
-        _REGISTRY_UNREACHABLE = True
-        return None
+def fetch_index(hub_repo=None, branch=None, host=None):
+    data, status = fetch_registry_json("index.json", hub_repo=hub_repo, branch=branch, host=host)
+    return data if status == "ok" else None
 
 
 def find_slug_in_index(index_data, repo, issue_num, host="github"):
@@ -429,27 +530,15 @@ def find_slug_in_index(index_data, repo, issue_num, host="github"):
         return None
     for s in index_data.get("seeds", []):
         for i in s.get("issues", []):
-            if i.get("host", "github") == host and i.get("repo") == repo and int(i.get("number", -1)) == int(issue_num):
+            if normalize_host(i.get("host")) == normalize_host(host) and i.get("repo") == repo and int(i.get("number", -1)) == int(issue_num):
                 return s["slug"]
     return None
 
 
-def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, expected_issue=None, expected_host="github"):
-    global _REGISTRY_UNREACHABLE
-    if _REGISTRY_UNREACHABLE:
-        return None, None, "unreachable", False
-    repo = hub_repo or HUB.get("repo")
-    if not repo:
-        return None, None, "no_hub", False
-    try:
-        c = get(registry_url(f"seeds/{urllib.parse.quote(slug)}.json", hub_repo=repo, branch=branch), timeout=REGISTRY_TIMEOUT)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None, None, "missing", False
-        return None, None, "unreachable", False
-    except (*NET_ERR, json.JSONDecodeError):
-        _REGISTRY_UNREACHABLE = True
-        return None, None, "unreachable", False
+def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, expected_issue=None, expected_host="github", host=None):
+    c, status = fetch_registry_json(f"seeds/{urllib.parse.quote(slug)}.json", hub_repo=hub_repo, branch=branch, host=host)
+    if status != "ok" or not isinstance(c, dict):
+        return None, None, status, False
     issues = [dict(i) for i in c.get("issues", [])]
     if expected_repo and expected_issue is not None:
         want_host = normalize_host(expected_host)
@@ -528,31 +617,35 @@ def find_unarchived_seed_issue(name, hub_repo, host="github"):
     if not hub_repo:
         return None
     eff_host = normalize_host(host)
-    base = api_base(hub_repo, eff_host)
-    exact, partial = [], []
-    try:
-        for page in range(1, 6):
-            batch = get(f"{base}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}")
-            for i in batch:
-                if "pull_request" in i:
-                    continue
-                _, p = parse_block(i.get("body"), expected_kind="seed")
-                if not p or isinstance(p.get("continues"), dict):
-                    continue
-                slug = p.get("slug") if isinstance(p.get("slug"), str) and SLUG.match(p.get("slug")) else None
-                title = clean_str(p.get("name"), 16) or clean_str(i.get("title"), 16) or ""
-                if name in (slug, title):
-                    exact.append(int(i["number"]))
-                elif name and name in title:
-                    partial.append((int(i["number"]), title))
-            if len(batch) < 100:
-                break
-    except (*NET_ERR, json.JSONDecodeError):
+    bases = [api_base(hub_repo, eff_host)]
+    if eff_host == "gitcode" and ATOMGIT_API != GITCODE_API:
+        bases.append(f"{ATOMGIT_API}/repos/{hub_repo}")
+    for base in bases:
+        exact, partial = [], []
+        try:
+            for page in range(1, 6):
+                batch = get(f"{base}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}")
+                for i in batch:
+                    if "pull_request" in i:
+                        continue
+                    _, p = parse_block(i.get("body"), expected_kind="seed")
+                    if not p or isinstance(p.get("continues"), dict):
+                        continue
+                    slug = p.get("slug") if isinstance(p.get("slug"), str) and SLUG.match(p.get("slug")) else None
+                    title = clean_str(p.get("name"), 16) or clean_str(i.get("title"), 16) or ""
+                    if name in (slug, title):
+                        exact.append(int(i["number"]))
+                    elif name and name in title:
+                        partial.append((int(i["number"]), title))
+                if len(batch) < 100:
+                    break
+        except (*NET_ERR, json.JSONDecodeError):
+            continue
+        if len(exact) == 1:
+            return exact[0]
+        if not exact and len(partial) == 1:
+            return partial[0][0]
         return None
-    if len(exact) == 1:
-        return exact[0]
-    if not exact and len(partial) == 1:
-        return partial[0][0]
     return None
 
 
@@ -575,22 +668,23 @@ def scan_hubs_for_seed(name, preferred_host=None, preferred_repo=None):
 
 def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=None, allow_hub_scan=False, host=None):
     """统一链解析：优先按 (host, repo, issue) 查 index.json -> 查 seeds/<slug>.json -> 回退直读 issue。"""
-    eff_hub = hub_repo or HUB.get("repo")
-    eff_host = normalize_host(host) if host else ("gitcode" if repo and repo == hub_repo_for("gitcode") else "github")
-    eff_repo = repo or (hub_repo_for(eff_host) if eff_host == "gitcode" else eff_hub)
+    reg_host = normalize_host(host) if host else ("gitcode" if repo and repo == hub_repo_for("gitcode") else None)
+    eff_hub = hub_repo or hub_repo_for(reg_host or default_hub_host()) or HUB.get("repo")
+    eff_host = reg_host or "github"
+    eff_repo = repo or (hub_repo_for(eff_host) if eff_host == "gitcode" else (hub_repo_for("github") or eff_hub))
     # 1. 有 issue 时优先查 index.json 反向映射（处理删评与 slug 冲突改名）
     if issue_num is not None and eff_repo and eff_hub:
-        idx = fetch_index(eff_hub, branch)
+        idx = fetch_index(eff_hub, branch, host=reg_host)
         mapped = find_slug_in_index(idx, eff_repo, issue_num, host=eff_host)
         if mapped:
-            c, nodes, status, live_err = load_archived_chain(mapped, hub_repo=eff_hub, branch=branch)
+            c, nodes, status, live_err = load_archived_chain(mapped, hub_repo=eff_hub, branch=branch, host=reg_host)
             if status == "ok":
                 return mapped, c, nodes, live_err
 
     # 2. 尝试按 slug 读存档
     if slug and eff_hub:
         c, nodes, status, live_err = load_archived_chain(
-            slug, hub_repo=eff_hub, branch=branch, expected_repo=eff_repo, expected_issue=issue_num, expected_host=eff_host
+            slug, hub_repo=eff_hub, branch=branch, expected_repo=eff_repo, expected_issue=issue_num, expected_host=eff_host, host=reg_host
         )
         if status == "ok":
             return slug, c, nodes, live_err
@@ -603,7 +697,7 @@ def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=No
                 c2, nodes2 = issue_chain(fr, found_num, host=fh)
                 return c2.get("slug") or slug, c2, nodes2, False
         if status == "unreachable":
-            die("连不上 GitHub 存档索引；如果火种在 GitCode / AtomGit，请带上完整的火种 issue 链接。")
+            die("连不上存档索引；如果火种在 GitCode / AtomGit，请带上完整的火种 issue 链接。")
         if status == "missing":
             die(f"登记处里还没有火种「{slug}」的存档。如果这是今天刚放的火种，请带上火种 issue 链接或 --issue 编号。")
 
@@ -616,8 +710,9 @@ def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=No
 
 
 def resolve_slug_or_issue(name, hub_repo=None):
-    repo = need_hub(hub_repo)
-    idx = fetch_index(repo)
+    dh = default_hub_host()
+    repo = hub_repo or hub_repo_for(dh) or need_hub(hub_repo)
+    idx = fetch_index(repo, host=None if not hub_repo else None)
     if idx:
         seeds = idx.get("seeds", [])
         for s in seeds:
@@ -767,14 +862,70 @@ def cmd_find(args):
 
 
 # ---------------------------------------------------------------- 项目里的记录
+def sanitize_remote_url(url):
+    if not isinstance(url, str) or not url.strip():
+        return None
+    m = re.match(r"^(?:git@|https://(?:[^@/]+@)?)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?$", url.strip())  # 带令牌的 https 远端也认，令牌不带出去
+    candidate_url = f"https://{m.group(1)}/{m.group(2)}" if m else url.strip()
+    return normalize_repo_url(candidate_url)
+
+
 def git_info():
     url = sh("git", "config", "--get", "remote.origin.url") or sh("git", "remote", "get-url", "origin")
-    m = re.match(r"^(?:git@|https://(?:[^@/]+@)?)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?/?$", url)  # 带令牌的 https 远端也认，令牌不带出去
-    candidate_url = f"https://{m.group(1)}/{m.group(2)}" if m else url
-    repo_url = normalize_repo_url(candidate_url)
+    repo_url = sanitize_remote_url(url)
     head = clean_commit(sh("git", "rev-parse", "HEAD"))
     branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD") or None
     return {"repo_url": repo_url, "commit": head, "branch": branch}
+
+
+def git_remotes():
+    """列出本地所有 git remote（已剥离 URL 中可能嵌入的用户名/令牌，绝不泄露凭据）。"""
+    remotes = {}
+    for name in sh("git", "remote").splitlines():
+        name = name.strip()
+        if not name:
+            continue
+        raw = sh("git", "config", "--get", f"remote.{name}.url") or sh("git", "remote", "get-url", name)
+        clean = sanitize_remote_url(raw)
+        if clean:
+            remotes[name] = {"url": clean, "host": url_host(clean) or "other"}
+    return remotes
+
+
+def record_target_host(rec):
+    if not isinstance(rec, dict):
+        return None
+    iss = rec.get("issue") if isinstance(rec.get("issue"), dict) else {}
+    if iss.get("host"):
+        return normalize_host(iss["host"])
+    hub = rec.get("hub")
+    if hub:
+        if hub == hub_repo_for("gitcode"):
+            return "gitcode"
+        if hub == hub_repo_for("github"):
+            return "github"
+    return None
+
+
+def scan_privacy_text(text, include_email=False):
+    """扫描文本中的本机路径或个人敏感信息；只返回类别名，绝不回显命中的明文。"""
+    hits = []
+    if not isinstance(text, str) or not text:
+        return hits
+    if LOCAL_HOME_PATH_RE.search(text):
+        hits.append("本机用户目录路径")
+    if CN_PHONE_RE.search(text):
+        hits.append("疑似手机号")
+    if CN_ID_RE.search(text):
+        hits.append("疑似身份证号")
+    if include_email:
+        emails = [
+            e for e in EMAIL_RE.findall(text)
+            if not re.search(r"(?:users\.noreply\.|noreply@|@example\.(?:com|org|net)$)", e, re.I)
+        ]
+        if emails:
+            hits.append("疑似个人邮箱")
+    return hits
 
 
 def head_file(relpath):
@@ -849,16 +1000,18 @@ def cmd_init(args):
     source_meta = {k: v for k, v in g.items() if k in ("repo_url", "branch") and v}
 
     if is_new_baton:
-        prev_host = existing.get("issue", {}).get("host") if isinstance(existing.get("issue"), dict) else None
+        kind = (a.kind or "continue") if a.base else "seed"
+        # 接既有火种保留 prev_host 防同一条链跨平台分叉；放新火种或 --reset 不继承旧平台，按当前 origin 重新推断
+        keep_prev = (not a.reset) and (kind != "seed")
+        prev_host = (existing.get("issue", {}).get("host") if isinstance(existing.get("issue"), dict) else None) if keep_prev else None
         eff_host = infer_init_host(a.host, a.repo, prev_host, g["repo_url"])
-        hub_repo = a.repo or (hub_repo_for("gitcode") if eff_host == "gitcode" else (existing.get("hub") or HUB.get("repo"))) or None
-        seed_slug = a.seed or existing.get("seed")
+        hub_repo = a.repo or hub_repo_for(eff_host) or (existing.get("hub") if keep_prev else None) or HUB.get("repo") or None
+        seed_slug = a.seed or (existing.get("seed") if keep_prev else None)
         issue_entry = None
         if a.issue is not None:
             issue_entry = {"host": eff_host, "repo": hub_repo, "number": a.issue} if hub_repo else {"host": eff_host, "number": a.issue}
-        elif isinstance(existing.get("issue"), dict):
+        elif keep_prev and isinstance(existing.get("issue"), dict):
             issue_entry = dict(existing["issue"])
-        kind = (a.kind or "continue") if a.base else "seed"
         rec = {
             "version": 1,
             "hub": hub_repo,
@@ -884,8 +1037,15 @@ def cmd_init(args):
     else:
         rec = dict(existing)
         rec["version"] = 1
-        if a.repo:
+        if a.host:
+            eff_host = normalize_host(a.host)
+            rec["hub"] = a.repo or hub_repo_for(eff_host) or rec.get("hub")
+            if isinstance(rec.get("issue"), dict):
+                rec["issue"] = {**rec["issue"], "host": eff_host, **({"repo": rec["hub"]} if rec.get("hub") else {})}
+        elif a.repo:
             rec["hub"] = a.repo
+        elif rec.get("kind") == "seed" and not isinstance(rec.get("issue"), dict) and url_host(g["repo_url"]):
+            rec["hub"] = hub_repo_for(url_host(g["repo_url"])) or rec.get("hub")
         elif not rec.get("hub") and HUB.get("repo"):
             rec["hub"] = HUB.get("repo")
         if a.seed:
@@ -905,9 +1065,10 @@ def cmd_init(args):
         if a.graft:
             rec["grafts"] = a.graft[:1]
         if a.issue is not None:
-            prev_host = rec.get("issue", {}).get("host") if isinstance(rec.get("issue"), dict) else None
+            prev_host = (rec.get("issue", {}).get("host") if isinstance(rec.get("issue"), dict) else None) if rec.get("kind") != "seed" else None
             eff_host = infer_init_host(a.host, a.repo, prev_host, g["repo_url"])
-            hub_repo = a.repo or (hub_repo_for("gitcode") if eff_host == "gitcode" else (rec.get("hub") or HUB.get("repo")))
+            hub_repo = a.repo or hub_repo_for(eff_host) or rec.get("hub") or HUB.get("repo")
+            rec["hub"] = hub_repo or rec.get("hub")
             rec["issue"] = {"host": eff_host, "repo": hub_repo, "number": a.issue} if hub_repo else {"host": eff_host, "number": a.issue}
         lic = license_name()
         if lic:
@@ -934,6 +1095,13 @@ def cmd_init(args):
     res = dict(rec)
     if letter_reset:
         res["letter_reset"] = True
+    remote_h = url_host(g["repo_url"])
+    target_h = record_target_host(rec)
+    if remote_h and target_h and remote_h != target_h:
+        if rec.get("kind") == "seed":
+            res["platform_notice"] = f"注意：当前远端 origin 在 {remote_h}，但登记处选了 {target_h}；放新火种建议保持同一平台，可加 --host {remote_h}。"
+        else:
+            res["platform_notice"] = f"提示：这条火种登记在 {target_h}（已保留原链平台防止分叉），你当前远端 origin 在 {remote_h}；交棒评论仍需发到 {target_h} 登记处。"
     out(res)
 
 
@@ -970,7 +1138,7 @@ def read_letter(text=None):
 
 
 def cmd_check(_):
-    res = []
+    res, warnings = [], []
     add = lambda ok, what: res.append({"ok": ok, "what": what})
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else {}
     parts, probs = read_letter()
@@ -978,23 +1146,66 @@ def cmd_check(_):
     lic = license_name()
     add(bool(lic), f"许可证：{lic}" if lic else "没有许可证（建议补一个 MIT，问过用户再加）")
     files = sh("git", "ls-files").splitlines()
-    leaked = []
+    leaked, project_privacy = [], []
     for f in files:
         p = Path(f)
         if not p.is_file() or p.stat().st_size > 1_000_000:
             continue
         try:
-            if SECRET.search(p.read_text(encoding="utf-8")):
-                leaked.append(f)
+            txt = p.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-    add(not leaked, "没有发现密钥" if not leaked else "这些文件里像是有密钥：" + "、".join(leaked[:5]))
+        if SECRET.search(txt):
+            leaked.append(f)
+        if not f.startswith(".relay/") and p.name != "relay.py" and p.stat().st_size <= 512_000:
+            ph = scan_privacy_text(txt, include_email=False)
+            if ph:
+                project_privacy.append(f"{f}（{'/'.join(ph)}）")
+    add(not leaked, "没有发现密钥或含凭据链接" if not leaked else "这些文件里像是有密钥或带凭据的链接：" + "、".join(leaked[:5]))
     big = [f"{f}（{Path(f).stat().st_size // 1_000_000} MB）" for f in files if Path(f).is_file() and Path(f).stat().st_size > 50_000_000]
     add(not big, "没有超过 50 MB 的文件" if not big else "这些文件太大，平台可能拒收，也不好接（视频放压缩过的成片，原始素材写进信里说去哪拿）：" + "、".join(big[:5]))
-    env_tracked = [f for f in files if re.search(r"(^|/)\.env(\.|$)", f) and not f.endswith(".example")]
-    add(not env_tracked, ".env 没有进仓库" if not env_tracked else "这些 .env 进了仓库：" + "、".join(env_tracked))
+    sensitive_tracked = [f for f in files if SENSITIVE_FILE_RE.search(f) and not SAFE_EXAMPLE_RE.search(f)]
+    add(not sensitive_tracked, "敏感凭据与密钥文件没有进仓库" if not sensitive_tracked else "这些敏感凭据/密钥文件进了仓库（请移出并加入 .gitignore）：" + "、".join(sensitive_tracked[:5]))
+
+    relay_privacy = []
+    letter_has_email = False
+    for rf in (".relay/letter.md", ".relay/relay.json"):
+        rp = Path(rf)
+        if rp.is_file():
+            try:
+                rtxt = rp.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            hits = scan_privacy_text(rtxt, include_email=False)
+            if hits:
+                relay_privacy.append(f"{rf}（{'/'.join(hits)}）")
+            if rf == ".relay/letter.md" and "疑似个人邮箱" in scan_privacy_text(rtxt, include_email=True):
+                letter_has_email = True
+    add(
+        not relay_privacy,
+        "登记记录与信里没有发现本机路径、手机号或身份证号" if not relay_privacy else "登记后会公开展示，请先清理这些隐私内容：" + "、".join(relay_privacy),
+    )
+    if letter_has_email:
+        warnings.append("信里疑似包含个人邮箱（登记后公开可见，确认是否需要保留）")
+    if project_privacy:
+        warnings.append("这些文件里疑似包含本机目录路径、手机号或身份证号（公开仓库所有人可见，建议先脱敏）：" + "、".join(project_privacy[:5]))
+    git_email = sh("git", "config", "--get", "user.email")
+    if git_email and not re.search(r"(?:users\.noreply\.|noreply@|@example\.(?:com|org|net)$)", git_email, re.I):
+        warnings.append("当前 git 提交邮箱不是平台 noreply 邮箱（推送后提交记录会公开显示邮箱，不想公开可改用平台 noreply 邮箱）")
+
     g = git_info()
     add(bool(g["repo_url"]), f"远端仓库：{g['repo_url']}" if g["repo_url"] else "还没有合法的 https:// 远端仓库（问过用户再建）")
+    remote_h = url_host(g["repo_url"])
+    target_h = record_target_host(rec)
+    if remote_h and target_h and remote_h != target_h:
+        if rec.get("kind") == "seed":
+            add(False, f"平台不一致：作品远端在 {remote_h}，但登记处选了 {target_h}（放新火种请保持在同一平台，不要混用）")
+        else:
+            warnings.append(f"跨平台接棒提醒：火种登记在 {target_h}，你当前作品远端在 {remote_h}；登记评论仍需发到 {target_h}，确认没选错平台")
+    remotes = git_remotes()
+    if len({r["host"] for r in remotes.values() if r["host"] in ("github", "gitcode")}) > 1:
+        warnings.append(f"当前仓库同时配了多个平台的远端（{'、'.join(remotes.keys())}），只推 origin（{g['repo_url']}），不要同时推两个平台")
+
     dirty = sh("git", "status", "--porcelain")
     add(not dirty, "改动都提交了" if not dirty else "还有没提交的改动")
     has_head_relay = head_file(".relay/relay.json") is not None and head_file(".relay/letter.md") is not None
@@ -1030,7 +1241,7 @@ def cmd_check(_):
             add(False, f"连不上 {label} 或访问超时，仓库是否公开、提交是否推送没核对")
     elif g["repo_url"]:
         add(False, "不是 GitHub、GitCode 或 AtomGit 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
-    out({"pass": all(r["ok"] for r in res), "repo_url": g["repo_url"], "commit": g["commit"], "checks": res})
+    out({"pass": all(r["ok"] for r in res), "repo_url": g["repo_url"], "commit": g["commit"], "checks": res, "warnings": warnings})
 
 
 def payload():
@@ -1046,11 +1257,17 @@ def payload():
         die("还没有合法的 https:// 远端仓库地址（git remote origin）。")
     if rec.get("base_commit") and g["commit"] == rec["base_commit"]:
         die("当前 HEAD 仍是上一棒的提交，请先提交你的改动和信，再生成登记正文。")
-    if head_file(".relay/relay.json") is None:
+    head_rel = head_file(".relay/relay.json")
+    if head_rel is None:
         die("当前提交 HEAD 里没有 .relay/relay.json，请先 git add .relay && git commit。")
     head_ltr = head_file(".relay/letter.md")
     if head_ltr is None:
         die("当前提交 HEAD 里没有 .relay/letter.md，请先 git add .relay && git commit。")
+    if SECRET.search(head_ltr) or SECRET.search(head_rel):
+        die("登记记录或信里疑似包含密钥或令牌，请先清理并重新提交后再生成登记正文。")
+    priv_hits = scan_privacy_text(head_ltr, include_email=False) + scan_privacy_text(head_rel, include_email=False)
+    if priv_hits:
+        die("登记记录或信里疑似包含隐私信息（" + "、".join(dict.fromkeys(priv_hits)) + "），登记后会公开展示，请清理并重新提交后再生成登记正文。")
     parts, probs = read_letter(head_ltr)
     if probs:
         die("；".join(probs))
@@ -1130,7 +1347,7 @@ def cmd_number(args):
 
     if not repo:
         repo = hub_repo_for(host)
-    reg_hub = hub_repo_for("github") or (repo if host == "github" else None)
+    reg_hub = hub_repo_for(host) or repo
     canonical_slug, c, nodes, live_err = resolve_chain(
         slug=rec.get("seed"),
         repo=repo,
@@ -1266,51 +1483,106 @@ def cmd_hello(args):
     })
 
 
+def check_ag_auth(ag_bin):
+    """ag auth status 不校验令牌真伪，需再跑 ag api /user 实测；绝不输出用户隐私字段或令牌。"""
+    if not ag_bin:
+        return False, None
+    try:
+        r = subprocess.run([ag_bin, "auth", "status"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "ag auth status 执行失败或超时"
+    if r.returncode != 0:
+        return False, None
+    try:
+        u = subprocess.run([ag_bin, "api", "/user"], capture_output=True, text=True, timeout=8)
+    except subprocess.TimeoutExpired:
+        return False, "ag api /user 校验超时（网络不通，无法确认令牌是否有效）"
+    except OSError:
+        return False, "ag api /user 执行失败"
+    combined = (u.stdout or "") + "\n" + (u.stderr or "")
+    if re.search(r"\b401\b|unauthorized|invalid[_\s-]*token|expired", combined, re.I):
+        return False, "ag 本地显示已登录，但 ag api /user 返回 401/未授权（令牌无效或已过期，请重新登录并用 ag api /user 校验）"
+    data = None
+    m = re.search(r"\{.*\}", u.stdout or "", re.S)
+    if m:
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            data = None
+    if isinstance(data, dict) and (data.get("login") or data.get("id") or data.get("username")):
+        return True, None
+    if u.returncode != 0:
+        return False, "ag 本地显示已登录，但 ag api /user 校验未通过（令牌可能无效或网络异常）"
+    return False, "ag api /user 未返回有效用户信息，请手动运行 ag api /user 确认令牌有效"
+
+
 def cmd_env(_):
+    probe_timeout = min(REGISTRY_TIMEOUT, 6)
     online = True
     try:
-        urllib.request.urlopen(GITHUB_API, timeout=6)
+        urllib.request.urlopen(GITHUB_API, timeout=probe_timeout)
     except Exception:
         online = False
     gitcode = True
     try:
-        urllib.request.urlopen("https://gitcode.com", timeout=6)
+        urllib.request.urlopen("https://gitcode.com", timeout=probe_timeout)
     except Exception:
         gitcode = False
     atomgit = True
     try:
-        urllib.request.urlopen("https://atomgit.com", timeout=6)
+        urllib.request.urlopen("https://atomgit.com", timeout=probe_timeout)
     except Exception:
         atomgit = False
     gh = False
     if shutil.which("gh"):
-        r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
-        gh = r.returncode == 0
+        try:
+            r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=10)
+            gh = r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            gh = False
     gc_bin = shutil.which("gitcode") or shutil.which("gc")
     gc_logged = False
     if gc_bin:
-        r = subprocess.run([gc_bin, "auth", "status", "--no-interactive"], capture_output=True, text=True)
-        gc_logged = r.returncode == 0
-    ag_bin = shutil.which("ag")
-    ag_logged = False
-    if ag_bin:
         try:
-            r = subprocess.run([ag_bin, "auth", "status"], capture_output=True, text=True, timeout=10)
-            ag_logged = r.returncode == 0
+            r = subprocess.run([gc_bin, "auth", "status", "--no-interactive"], capture_output=True, text=True, timeout=10)
+            gc_logged = r.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            ag_logged = False
+            gc_logged = False
+    ag_bin = shutil.which("ag")
+    ag_logged, ag_auth_error = check_ag_auth(ag_bin)
+    gc_any = gc_logged or ag_logged
+    both_logged = gc_any and gh
+    in_repo = sh("git", "rev-parse", "--is-inside-work-tree") == "true"
+    remote_url = git_info()["repo_url"] if in_repo else None
+    remote_h = url_host(remote_url)
+    remotes = git_remotes() if in_repo else {}
+    multi_platform_remotes = len({r["host"] for r in remotes.values() if r["host"] in ("github", "gitcode")}) > 1
+    platform_hint = None
+    if multi_platform_remotes:
+        platform_hint = "当前目录配置了多平台远端，只推 origin，不要同时推两个平台"
+    elif remote_h:
+        platform_hint = f"当前目录已有 {remote_h} 远端，放新火种直接跟随它，不要再推另一平台"
+    elif both_logged:
+        platform_hint = "本机同时登录了 GitCode/AtomGit 和 GitHub，新建仓库前先问用户二选一，绝不同时推两个平台"
     out({
         "git": bool(shutil.which("git")),
         "gitcode_cli": bool(gc_bin),
         "gitcode_logged_in": gc_logged,
         "ag_cli": bool(ag_bin),
         "ag_logged_in": ag_logged,
+        "ag_auth_error": ag_auth_error,
+        "gitcode_any_logged_in": gc_any,
         "gh_logged_in": gh,
+        "both_logged_in": both_logged,
         "online": online,
         "gitcode_online": gitcode,
         "atomgit_online": atomgit,
-        "remote": git_info()["repo_url"],
-        "in_repo": sh("git", "rev-parse", "--is-inside-work-tree") == "true",
+        "remote": remote_url,
+        "remote_host": remote_h,
+        "all_remotes": remotes,
+        "multi_platform_remotes": multi_platform_remotes,
+        "platform_hint": platform_hint,
+        "in_repo": in_repo,
         "default_host": default_hub_host(),
         "hub": HUB.get("repo") or None,
         "hubs": HUB.get("hubs") or configured_hubs(),

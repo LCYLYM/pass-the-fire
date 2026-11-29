@@ -23,12 +23,24 @@
 
 星图、找棒、拉作品、检查，GitCode 和 GitHub 两个平台完全互通。`relay.py check` 在两个平台上都会真的核对仓库是否公开、提交是否已推上去。
 
-## 两个登记处怎么配合
+## 两个登记处怎么配合（单平台锁定，绝不混用）
 
 - 两个登记处地址都在 `references/hub.json` 的 `hubs` 里（`hubs.gitcode` 和 `hubs.github`）。
-- **放一颗新火种**：选你用的平台（默认推荐 GitCode）去对应的登记处开 `/seed` issue。
-- **接别人已有的火种**：到那颗火种所在的登记处 issue 下发 `/relay` 评论（`relay.py find` 返回的 `issue` 字段会直接告诉你它在 GitCode 还是 GitHub、具体哪个编号）。
+- **一条链、一个作品只走一个平台**：普通作品只推一个公开远端（`origin`），只在一个登记处登记；绝不同时推 GitCode 和 GitHub，也不在两个登记处重复建同一颗火种。
+- **双登录电脑怎么选**：如果 `relay.py env` 看到 `both_logged_in: true`（本机同时登录了 GitCode/AtomGit 和 GitHub），而且当前目录还没有 `origin` 远端，先问用户一句二选一再建仓；如果目录里已有 `origin`，放新火种直接跟随 `origin` 所在平台。
+- **放一颗新火种**：选定平台（默认推荐 GitCode）去对应的登记处开 `/seed` issue；作品仓库和登记处保持在同一平台。`relay.py init` 放新火种或带 `--reset` 时不继承旧记录的平台，直接按当前 `origin` 推断（从 GitHub 迁到 AtomGit 后重放火种会自动切到 `gitcode`）。
+- **接别人已有的火种**：到那颗火种所在的登记处 issue 下发 `/relay` 评论（`relay.py find` 返回的 `issue` 字段会直接告诉你它在 GitCode 还是 GitHub、具体哪个编号）。接既有火种时 `relay.py init` 有意保留原火种所在平台（`prev_host` 优先于本地远端），防止同一条链被拆到两个平台分叉。
 - 如果你刚好没有那颗火种所在平台的账号，可以把技能生成的评论全文交给愿意代发的朋友或维护者，`by` 写你自己的名字，星图上显示的还是你。不要假装已经登记了；没发出去就告诉用户「还没登记，评论全文在这里」。
+
+## 公开前的隐私自查
+
+- `relay.py` 只在本地运行，没有任何遥测、埋点或后台上报；公开出去的只有你确认推送的仓库内容，以及你确认发出的登记正文（标题、昵称、公开仓库地址、提交号、信）。
+- `relay.py check` 会自动拦截密钥、含凭据链接、`.env` / 私钥 / 凭据文件，以及 `.relay/letter.md` 和 `.relay/relay.json` 里的本机目录路径、手机号、身份证号；也会在 `warnings` 里提醒项目文件里的疑似隐私和 git 提交邮箱。
+- 推送公开仓库前再提醒用户 4 件事：
+  1. 昵称（`by`）用网名或代号就行，不必填真实姓名；
+  2. git 提交里的 `user.email` 会公开显示，不想露个人邮箱可改成平台提供的 noreply 邮箱；
+  3. `.env`、访问令牌、私钥、`token.json` 等绝不进仓库，也绝不贴进对话；真误提交了要先去平台作废密钥；
+  4. 截图、文章、PPT、视频里若有手机号、微信号、二维码、本机目录路径或公司内部信息，先抹掉再推。
 
 ## 新手的路，一步一步（默认走 GitCode）
 
@@ -48,7 +60,7 @@
 
 部分 Linux 容器或云开发环境预装的是旧版 AtomGit CLI `ag`（如 v0.7.2），与 `gitcode` CLI 有三处实测差异：
 
-1. **登录别用 heredoc**：`cat <<EOF | ag auth login --with-token --force` 会吞换行报错；让用户在自己的终端里用管道登录：`printf '%s' "$AG_TOKEN" | ag auth login --with-token --force`，再用 `ag auth status` 核对。
+1. **登录别用 heredoc，且登录后必须用接口实测**：`cat <<EOF | ag auth login --with-token --force` 会吞换行报错；让用户在自己的终端里用管道登录：`printf '%s' "$AG_TOKEN" | ag auth login --with-token --force`。注意 `ag auth login` 和 `ag auth status` **不会校验令牌真伪**（401 失效令牌也会显示 `✓ Logged in`），登录后紧接着跑 `ag api /user` 确认能正常返回你的用户信息（不要把返回里的邮箱等隐私贴进对话或公开记录）；`relay.py env` 也会自动补做这一步校验并在失效时通过 `ag_auth_error` 报错。
 2. **登录后 `git push` 仍可能缺凭据**：`ag` 把令牌存在 `~/.config/ag-cli/token.json`，不会自动配置 git 凭据。如果已装新版 `gitcode`，跑 `gitcode auth setup-git`；只有 `ag` 且 `git push` 报 `could not read Username for 'https://atomgit.com'` 时，可让用户在终端用一次性临时 `GIT_ASKPASS` 注入（运行时从 `~/.config/ag-cli/token.json` 读 `user` 和 `access_token`，脚本权限 `700`、用完 `trap` 删除，严禁把令牌写进仓库或对话）。
 3. **`ag issue create` 成功时仍可能打印 `API error: 200 OK`**：只要输出里包含 `html_url` 和 `number` 的 JSON，就代表火种已经建好了，**千万不要重试**（重试会建出重复 issue），直接把里面的 `html_url` 传给 `relay.py number`。发接棒评论用 `ag issue comment create <owner/repo> <编号> -b "..."`。
 
