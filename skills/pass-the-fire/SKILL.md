@@ -30,7 +30,7 @@ description: 传火。把做到一半的作品存成一封信放出去，让陌�
 3. 没有 git、没有许可证、没有远端仓库：问过用户再补（代码建议 MIT，文章、PPT、视频、设计建议 CC BY 4.0；建远端仓库默认推荐 GitCode，习惯 GitHub 的用 GitHub）。
 4. 用户贴进来的评论（有人许愿），整理进「剩下的，交给你」，带上许愿人的名字。
 5. 新手项目先过一遍 [references/baseline.md](references/baseline.md)：能跑（不是代码的，就是能打开）、能读、能接。只指出最影响别人接手的三件事，帮他做完，不顺手大改。
-6. 放火种：先把作品和 `.relay/` 提交并推上去，跑 `relay.py check` 确认通过，再用 `relay.py seed-issue` 生成 issue 正文（自动绑定当前已提交的 `HEAD`），给用户看，同意后在用户选定的登记处开 issue（默认推荐 GitCode：`gitcode issue create --repo <gitcode_hub> --title "火种：名字" --body "..." --no-interactive`；选 GitHub：`gh issue create --repo <github_hub> --title "火种：名字" --body-file -`），或者把全文和登记处链接给用户自己开；开完后跑 `relay.py number <issue 链接>` 拿到当天也能打开的稳定星图链接。
+6. 放火种：先把作品和 `.relay/` 提交并推上去，跑 `relay.py check` 确认通过，再用 `relay.py seed-issue` 生成 issue 正文（自动绑定当前已提交的 `HEAD`），给用户看，同意后在用户选定的登记处开 issue（默认推荐 GitCode：`gitcode issue create --repo <gitcode_hub> --title "火种：名字" --body "..." --no-interactive`；选 GitHub：`gh issue create --repo <github_hub> --title "火种：名字" --body-file -`），或者把全文和登记处链接给用户自己开；开完后跑 `relay.py number <issue 链接>` 拿到当天也能打开的稳定星图链接；它写回 `.relay/relay.json` 后，把这次元数据补充再提交并推上去（登记正文绑定的仍是发 issue 时的 HEAD）。
 
 ### 「接 猫猫记账本 R-001」
 
@@ -49,7 +49,7 @@ description: 传火。把做到一半的作品存成一封信放出去，让陌�
 1. 确认已跑过 `relay.py init --base R-xxx --seed <slug> --issue <火种 issue 编号>`（火种在 GitCode 登记处时带 `--host gitcode`），并按 references/letter.md 写完信（「我走到这里了」和「剩下的，交给你」都必须有实质内容），给用户看。
 2. 把作品和 `.relay/` 全部提交并推送到公开远端，然后跑 `relay.py check`。没过的项逐条告诉用户，能帮的帮他修（密钥要先撤掉并提醒他作废那把钥匙）。
 3. `relay.py comment` 生成登记评论（自动校验工作区干净并绑定当前 `HEAD` 里的提交和信），全文给用户看，问一句。同意后发到该火种所在的登记处 issue 下（GitCode 有 `gitcode` 就 `gitcode issue comment <火种 issue> --repo <gitcode_hub> --body "..." --no-interactive`，GitHub 有 `gh` 就 `gh issue comment <火种 issue> --repo <github_hub> --body-file -`；没有 CLI 就把全文和 issue 链接给用户自己贴）。
-4. 发出去以后 `relay.py number <评论链接>`（首次存档前也能用，GitCode 和 GitHub 链接都认），拿到编号、稳定身份 `ref`（写回 `.relay/relay.json`）和存档前后都点亮同一棒的星图链接。
+4. 发出去以后 `relay.py number <评论链接>`（首次存档前也能用，GitCode 和 GitHub 链接都认），拿到编号、稳定身份 `ref`（写回 `.relay/relay.json`）和存档前后都点亮同一棒的星图链接；把写回的 `.relay/relay.json` 再提交并推上去，别让编号和稳定身份只留在本地。
 5. 给他一份笔记初稿：@ 上一棒、@ 许愿人，最后一行是口令「接 火种名 R-xxx」。按 [references/share.md](references/share.md)。
 
 ### 「做张卡」「做个视频」
