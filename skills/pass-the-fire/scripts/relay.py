@@ -36,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 HUB_FILE = Path(os.environ.get("PTF_HUB_FILE") or (HERE.parent / "references" / "hub.json"))
 HUB = json.loads(HUB_FILE.read_text(encoding="utf-8"))
 GITHUB_API = os.environ.get("PTF_GITHUB_API", "https://api.github.com").rstrip("/")
+GITCODE_API = os.environ.get("PTF_GITCODE_API", "https://api.gitcode.com/api/v5").rstrip("/")
 RAW_BASE = os.environ.get("PTF_RAW_BASE", "https://raw.githubusercontent.com").rstrip("/")
 
 REL = Path(".relay")
@@ -81,10 +82,46 @@ def sh(*cmd):
         return ""
 
 
+def normalize_host(h):
+    return "gitcode" if h == "gitcode" else "github"
+
+
+def configured_hubs():
+    hubs = {}
+    if isinstance(HUB.get("hubs"), dict):
+        for k, v in HUB["hubs"].items():
+            if k in ("github", "gitcode") and isinstance(v, dict) and v.get("repo"):
+                hubs[k] = v["repo"]
+    if HUB.get("repo"):
+        hubs.setdefault(normalize_host(HUB.get("host")), HUB["repo"])
+    return hubs
+
+
+def hub_repo_for(host="github"):
+    h = normalize_host(host)
+    hubs = configured_hubs()
+    return hubs.get(h) or (HUB.get("repo") if h == normalize_host(HUB.get("host")) else None)
+
+
+def default_hub_host():
+    dh = HUB.get("default_host")
+    if dh in ("github", "gitcode") and hub_repo_for(dh):
+        return dh
+    return normalize_host(HUB.get("host"))
+
+
 def get(url, raw=False):
-    req = urllib.request.Request(url, headers={"User-Agent": "pass-the-fire-skill", "Accept": "application/vnd.github+json"})
+    is_gc = url.startswith(GITCODE_API) or "api.gitcode.com" in url
+    headers = {"User-Agent": "pass-the-fire-skill"}
+    if not is_gc:
+        headers["Accept"] = "application/vnd.github+json"
+    if is_gc:
+        gtok = os.environ.get("GITCODE_TOKEN")
+        if gtok and "access_token=" not in url:
+            url += ("&" if "?" in url else "?") + "access_token=" + urllib.parse.quote(gtok)
+    req = urllib.request.Request(url, headers=headers)
     tok = os.environ.get("GITHUB_TOKEN")
-    if tok and (url.startswith(GITHUB_API) or "api.github.com" in url):
+    if tok and not is_gc and (url.startswith(GITHUB_API) or "api.github.com" in url):
         req.add_header("Authorization", f"Bearer {tok}")
     with urllib.request.urlopen(req, timeout=20) as r:
         data = r.read().decode("utf-8")
@@ -92,7 +129,7 @@ def get(url, raw=False):
 
 
 def need_hub(hub_repo=None):
-    repo = hub_repo or HUB.get("repo")
+    repo = hub_repo or HUB.get("repo") or next(iter(configured_hubs().values()), None)
     if not repo:
         die("references/hub.json 里还没填登记处仓库。直接给我星图链接或者火种的 issue 链接也能接。")
     return repo
@@ -264,14 +301,19 @@ def clean_node(p, login, nid, ref=None, issue_num=None, comment_id=None, live=Fa
     return {k: v for k, v in rec.items() if v not in (None, [], {}) or k in ("comment",)}
 
 
-def fetch_issue(repo, number):
-    return get(f"{GITHUB_API}/repos/{repo}/issues/{number}")
+def api_base(repo, host="github"):
+    return f"{GITCODE_API}/repos/{repo}" if normalize_host(host) == "gitcode" else f"{GITHUB_API}/repos/{repo}"
 
 
-def fetch_comments(repo, number):
+def fetch_issue(repo, number, host="github"):
+    return get(f"{api_base(repo, host)}/issues/{number}")
+
+
+def fetch_comments(repo, number, host="github"):
+    base = api_base(repo, host)
     out_, page = [], 1
     while page <= 30:
-        batch = get(f"{GITHUB_API}/repos/{repo}/issues/{number}/comments?per_page=100&page={page}")
+        batch = get(f"{base}/issues/{number}/comments?per_page=100&page={page}")
         out_ += batch
         if len(batch) < 100:
             break
@@ -346,7 +388,7 @@ def find_slug_in_index(index_data, repo, issue_num, host="github"):
     return None
 
 
-def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, expected_issue=None):
+def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, expected_issue=None, expected_host="github"):
     repo = hub_repo or HUB.get("repo")
     if not repo:
         return None, None, "no_hub", False
@@ -358,15 +400,16 @@ def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, ex
         raise
     issues = [dict(i) for i in c.get("issues", [])]
     if expected_repo and expected_issue is not None:
-        in_chain = any(i.get("host", "github") == "github" and i.get("repo") == expected_repo and int(i.get("number", -1)) == int(expected_issue) for i in issues)
+        want_host = normalize_host(expected_host)
+        in_chain = any(normalize_host(i.get("host")) == want_host and i.get("repo") == expected_repo and int(i.get("number", -1)) == int(expected_issue) for i in issues)
         if not in_chain:
             attached = False
             try:
-                info = fetch_issue(expected_repo, expected_issue)
+                info = fetch_issue(expected_repo, expected_issue, host=want_host)
                 _, p = parse_block(info.get("body"), expected_kind="seed")
                 cont = p.get("continues") if isinstance(p, dict) and isinstance(p.get("continues"), dict) else None
                 if cont and isinstance(cont.get("head"), str) and HASH.match(cont["head"]) and c.get("head") == cont["head"] and all(i.get("state") == "closed" for i in issues):
-                    issues.append({"host": "github", "repo": expected_repo, "number": int(expected_issue), "role": "recorder", "last_comment": 0})
+                    issues.append({"host": want_host, "repo": expected_repo, "number": int(expected_issue), "role": "recorder", "last_comment": 0})
                     attached = True
             except (urllib.error.URLError, KeyError):
                 pass
@@ -379,21 +422,21 @@ def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, ex
         if node:
             archived_nodes.append(node)
 
-    gh_issues = [i for i in issues if i.get("host", "github") == "github"]
+    live_issues = [i for i in issues if normalize_host(i.get("host")) in ("github", "gitcode")]
     live_error = False
     nodes = archived_nodes
-    if gh_issues:
+    if live_issues:
         try:
             # 全有或全无：任一 issue 拉取失败时不应用残缺增量
             batches = [
                 {
-                    "host": "github",
+                    "host": normalize_host(i.get("host")),
                     "repo": i["repo"],
                     "number": int(i["number"]),
                     "last_comment": int(i.get("last_comment", 0)),
-                    "comments": fetch_comments(i["repo"], int(i["number"])),
+                    "comments": fetch_comments(i["repo"], int(i["number"]), host=normalize_host(i.get("host"))),
                 }
-                for i in gh_issues
+                for i in live_issues
             ]
             nodes = merge_live_comments(archived_nodes, batches)
         except (urllib.error.URLError, KeyError):
@@ -402,39 +445,42 @@ def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, ex
     return c_out, nodes, "ok", live_error
 
 
-def issue_chain(repo, number):
+def issue_chain(repo, number, host="github"):
     """没有登记处存档时：直接读火种 issue，正文只认 /seed（非 continues），评论只认 /relay。"""
+    eff_host = normalize_host(host)
     num = int(number)
-    info = fetch_issue(repo, num)
+    info = fetch_issue(repo, num, host=eff_host)
     _, p = parse_block(info.get("body"), expected_kind="seed")
     if not p or isinstance(p.get("continues"), dict):
-        return {"slug": None, "title": info.get("title") or repo, "issues": [{"host": "github", "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, []
+        return {"slug": None, "title": info.get("title") or repo, "issues": [{"host": eff_host, "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, []
     root = clean_node(
         p,
         (info.get("user") or {}).get("login"),
         "R-001",
-        ref=make_ref("github", repo, num, 0),
+        ref=make_ref(eff_host, repo, num, 0),
         issue_num=num,
         comment_id=0,
         live=True,
         force_kind="seed",
     )
     if not root:
-        return {"slug": None, "title": info.get("title") or repo, "issues": [{"host": "github", "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, []
-    nodes = merge_live_comments([root], [{"host": "github", "repo": repo, "number": num, "last_comment": 0, "comments": fetch_comments(repo, num)}])
+        return {"slug": None, "title": info.get("title") or repo, "issues": [{"host": eff_host, "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, []
+    nodes = merge_live_comments([root], [{"host": eff_host, "repo": repo, "number": num, "last_comment": 0, "comments": fetch_comments(repo, num, host=eff_host)}])
     slug = p.get("slug") if isinstance(p.get("slug"), str) and SLUG.match(p.get("slug")) else None
     title = clean_str(p.get("name"), 16) or clean_str(info.get("title"), 16) or root["title"][:16]
-    return {"slug": slug, "title": title, "issues": [{"host": "github", "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, nodes
+    return {"slug": slug, "title": title, "issues": [{"host": eff_host, "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, nodes
 
 
-def find_unarchived_seed_issue(name, hub_repo):
-    """首次存档前：按火种名或 slug 扫描登记处仓库的 /seed issue 作为兜底。"""
+def find_unarchived_seed_issue(name, hub_repo, host="github"):
+    """首次存档前：按火种名或 slug 扫描指定登记处仓库的 /seed issue 作为兜底。"""
     if not hub_repo:
         return None
+    eff_host = normalize_host(host)
+    base = api_base(hub_repo, eff_host)
     exact, partial = [], []
     try:
         for page in range(1, 6):
-            batch = get(f"{GITHUB_API}/repos/{hub_repo}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}")
+            batch = get(f"{base}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}")
             for i in batch:
                 if "pull_request" in i:
                     continue
@@ -458,14 +504,32 @@ def find_unarchived_seed_issue(name, hub_repo):
     return None
 
 
-def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=None, allow_hub_scan=False):
-    """统一链解析：优先按 (repo, issue) 查 index.json -> 查 seeds/<slug>.json -> 回退直读 issue。"""
+def scan_hubs_for_seed(name, preferred_host=None, preferred_repo=None):
+    order = []
+    if preferred_repo:
+        order.append((normalize_host(preferred_host), preferred_repo))
+    hubs = configured_hubs()
+    first = default_hub_host()
+    for h in (first, "gitcode" if first == "github" else "github"):
+        r = hubs.get(h)
+        if r and (h, r) not in order:
+            order.append((h, r))
+    for h, r in order:
+        num = find_unarchived_seed_issue(name, r, host=h)
+        if num is not None:
+            return h, r, num
+    return None, None, None
+
+
+def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=None, allow_hub_scan=False, host=None):
+    """统一链解析：优先按 (host, repo, issue) 查 index.json -> 查 seeds/<slug>.json -> 回退直读 issue。"""
     eff_hub = hub_repo or HUB.get("repo")
-    eff_repo = repo or eff_hub
+    eff_host = normalize_host(host) if host else ("gitcode" if repo and repo == hub_repo_for("gitcode") else "github")
+    eff_repo = repo or (hub_repo_for(eff_host) if eff_host == "gitcode" else eff_hub)
     # 1. 有 issue 时优先查 index.json 反向映射（处理删评与 slug 冲突改名）
     if issue_num is not None and eff_repo and eff_hub:
         idx = fetch_index(eff_hub, branch)
-        mapped = find_slug_in_index(idx, eff_repo, issue_num)
+        mapped = find_slug_in_index(idx, eff_repo, issue_num, host=eff_host)
         if mapped:
             c, nodes, status, live_err = load_archived_chain(mapped, hub_repo=eff_hub, branch=branch)
             if status == "ok":
@@ -474,24 +538,24 @@ def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=No
     # 2. 尝试按 slug 读存档
     if slug and eff_hub:
         c, nodes, status, live_err = load_archived_chain(
-            slug, hub_repo=eff_hub, branch=branch, expected_repo=eff_repo, expected_issue=issue_num
+            slug, hub_repo=eff_hub, branch=branch, expected_repo=eff_repo, expected_issue=issue_num, expected_host=eff_host
         )
         if status == "ok":
             return slug, c, nodes, live_err
         if status in ("missing", "collision") and issue_num is not None and eff_repo:
-            c2, nodes2 = issue_chain(eff_repo, issue_num)
+            c2, nodes2 = issue_chain(eff_repo, issue_num, host=eff_host)
             return c2.get("slug") or slug, c2, nodes2, False
-        if status == "missing" and allow_hub_scan and eff_hub:
-            found_num = find_unarchived_seed_issue(slug, eff_hub)
+        if status == "missing" and allow_hub_scan:
+            fh, fr, found_num = scan_hubs_for_seed(slug, preferred_host=host, preferred_repo=repo)
             if found_num is not None:
-                c2, nodes2 = issue_chain(eff_hub, found_num)
+                c2, nodes2 = issue_chain(fr, found_num, host=fh)
                 return c2.get("slug") or slug, c2, nodes2, False
         if status == "missing":
             die(f"登记处里还没有火种「{slug}」的存档。如果这是今天刚放的火种，请带上火种 issue 链接或 --issue 编号。")
 
-    # 3. 直接按 repo + issue 读
+    # 3. 直接按 host + repo + issue 读
     if issue_num is not None and eff_repo:
-        c2, nodes2 = issue_chain(eff_repo, issue_num)
+        c2, nodes2 = issue_chain(eff_repo, issue_num, host=eff_host)
         return c2.get("slug") or slug, c2, nodes2, False
 
     die("缺少火种信息：请提供火种名、星图链接或火种 issue 链接。")
@@ -504,15 +568,15 @@ def resolve_slug_or_issue(name, hub_repo=None):
         seeds = idx.get("seeds", [])
         for s in seeds:
             if name in (s["slug"], s["title"]):
-                return s["slug"], None
+                return s["slug"], None, None, None
         hits = [s for s in seeds if name in s["title"]]
         if len(hits) == 1:
-            return hits[0]["slug"], None
+            return hits[0]["slug"], None, None, None
         if len(hits) > 1:
             die(f"登记处里没有叫「{name}」的火种。像的有：{'、'.join(h['title'] for h in hits)}")
-    num = find_unarchived_seed_issue(name, repo)
+    fh, fr, num = scan_hubs_for_seed(name, preferred_repo=hub_repo)
     if num is not None:
-        return None, num
+        return None, num, fh, fr
     die(f"登记处里没有叫「{name}」的火种。让对方给你星图链接或火种 issue 链接也行。")
 
 
@@ -533,7 +597,8 @@ def resolve_target_node(nodes, nid=None, ref=None, issue_num=None, comment_id=No
     return nodes[-1] if default_last else nodes[0]
 
 
-def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=None):
+def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=None, host="github"):
+    eff_host = normalize_host(host)
     eff_hub = hub_repo or HUB.get("repo") or repo or ""
     site = HUB.get("site")
     if not site and eff_hub and "/" in eff_hub:
@@ -544,9 +609,9 @@ def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=
     q = {}
     if slug:
         q["seed"] = slug
-    if repo and HUB.get("repo") and repo != HUB.get("repo"):
-        q["repo"] = repo
-    elif repo and not HUB.get("repo"):
+    if eff_host == "gitcode":
+        q["host"] = "gitcode"
+    if repo and (eff_host == "gitcode" or (HUB.get("repo") and repo != HUB.get("repo")) or not HUB.get("repo")):
         q["repo"] = repo
     if issue is not None:
         q["issue"] = str(int(issue))
@@ -557,18 +622,25 @@ def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=
     return site + ("?" + urllib.parse.urlencode(q) if q else "")
 
 
+def parse_issue_url(url):
+    m = re.match(r"^https://(github|gitcode)\.com/([^/]+/[^/]+)/issues/(\d+)(?:#(?:issuecomment-|note_|comment[-_])(\d+))?", url)
+    if not m:
+        return None
+    return m.group(1), m.group(2), int(m.group(3)), (int(m.group(4)) if m.group(4) else None)
+
+
 def cmd_find(args):
     if not args:
         die("用法：relay.py find 火种名 [R-001]  或  relay.py find <星图或 issue 链接>")
-    slug = repo = hub_arg = nid = target_ref = None
+    slug = repo = hub_arg = nid = target_ref = host_arg = None
     issue_num = comment_id = None
     default_last = False
 
-    im = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)(?:#issuecomment-(\d+))?", args[0])
+    im = parse_issue_url(args[0])
     if im:
-        repo, issue_num = im.group(1), int(im.group(2))
-        if im.group(3):
-            comment_id = int(im.group(3))
+        host_arg, repo, issue_num, cid_hit = im
+        if cid_hit is not None:
+            comment_id = cid_hit
         elif len(args) > 1:
             nid = args[1]
         else:
@@ -579,6 +651,7 @@ def cmd_find(args):
         slug = (q.get("seed") or [None])[0]
         repo = (q.get("repo") or [None])[0]
         hub_arg = (q.get("hub") or [None])[0]
+        host_arg = (q.get("host") or [None])[0]
         nid = (q.get("me") or [None])[0] or (args[1] if len(args) > 1 else None)
         target_ref = (q.get("ref") or [None])[0]
         q_issue = (q.get("issue") or [None])[0]
@@ -595,11 +668,11 @@ def cmd_find(args):
             die("链接里没有 seed= 也没有 issue=，没法找。")
         default_last = not (nid or target_ref or comment_id is not None)
     else:
-        slug, issue_num = resolve_slug_or_issue(args[0])
+        slug, issue_num, host_arg, repo = resolve_slug_or_issue(args[0])
         nid = args[1] if len(args) > 1 else "R-001"
 
     canonical_slug, c, nodes, _ = resolve_chain(
-        slug=slug, repo=repo, issue_num=issue_num, hub_repo=hub_arg, allow_hub_scan=True
+        slug=slug, repo=repo, issue_num=issue_num, hub_repo=hub_arg, allow_hub_scan=True, host=host_arg
     )
     if not nodes:
         die("这里还没有人放火种。")
@@ -614,8 +687,10 @@ def cmd_find(args):
     taken = {x.get("fills") for x in nodes if x.get("fills")}
     src_ok, src_warnings = validate_source_for_handoff(node)
     last_issue = c["issues"][-1] if c.get("issues") else None
+    node_ref_parsed = parse_ref(node.get("ref")) or {}
+    node_host = node_ref_parsed.get("host") or (last_issue.get("host") if last_issue else host_arg) or "github"
     node_issue_num = node.get("issue") or (last_issue["number"] if last_issue else None)
-    node_repo = (parse_ref(node.get("ref")) or {}).get("repo") or (last_issue["repo"] if last_issue else repo)
+    node_repo = node_ref_parsed.get("repo") or (last_issue["repo"] if last_issue else repo)
     out({
         "seed": canonical_slug,
         "title": c["title"],
@@ -632,6 +707,7 @@ def cmd_find(args):
             issue=node_issue_num,
             comment=node.get("comment"),
             hub_repo=hub_arg,
+            host=node_host,
         ),
     })
 
@@ -689,6 +765,7 @@ def cmd_init(args):
     ap.add_argument("--graft", action="append")
     ap.add_argument("--issue", type=int)
     ap.add_argument("--repo")
+    ap.add_argument("--host", choices=["github", "gitcode"])
     ap.add_argument("--reset", action="store_true")
     a = ap.parse_args(args)
 
@@ -718,11 +795,13 @@ def cmd_init(args):
     source_meta = {k: v for k, v in g.items() if k in ("repo_url", "branch") and v}
 
     if is_new_baton:
-        hub_repo = a.repo or existing.get("hub") or HUB.get("repo") or None
+        prev_host = existing.get("issue", {}).get("host") if isinstance(existing.get("issue"), dict) else None
+        eff_host = a.host or ("gitcode" if a.repo and a.repo == hub_repo_for("gitcode") else (prev_host or "github"))
+        hub_repo = a.repo or (hub_repo_for("gitcode") if eff_host == "gitcode" else (existing.get("hub") or HUB.get("repo"))) or None
         seed_slug = a.seed or existing.get("seed")
         issue_entry = None
         if a.issue is not None:
-            issue_entry = {"host": "github", "repo": hub_repo, "number": a.issue} if hub_repo else {"host": "github", "number": a.issue}
+            issue_entry = {"host": eff_host, "repo": hub_repo, "number": a.issue} if hub_repo else {"host": eff_host, "number": a.issue}
         elif isinstance(existing.get("issue"), dict):
             issue_entry = dict(existing["issue"])
         kind = (a.kind or "continue") if a.base else "seed"
@@ -772,8 +851,10 @@ def cmd_init(args):
         if a.graft:
             rec["grafts"] = a.graft[:1]
         if a.issue is not None:
-            hub_repo = rec.get("hub") or HUB.get("repo")
-            rec["issue"] = {"host": "github", "repo": hub_repo, "number": a.issue} if hub_repo else {"host": "github", "number": a.issue}
+            prev_host = rec.get("issue", {}).get("host") if isinstance(rec.get("issue"), dict) else None
+            eff_host = a.host or ("gitcode" if a.repo and a.repo == hub_repo_for("gitcode") else (prev_host or "github"))
+            hub_repo = a.repo or (hub_repo_for("gitcode") if eff_host == "gitcode" else (rec.get("hub") or HUB.get("repo")))
+            rec["issue"] = {"host": eff_host, "repo": hub_repo, "number": a.issue} if hub_repo else {"host": eff_host, "number": a.issue}
         lic = license_name()
         if lic:
             rec["license"] = lic
@@ -884,7 +965,7 @@ def cmd_check(_):
         # GitCode 查仓库信息要登录，但公开仓库的提交不登录也能读：读得到就说明仓库公开、提交已推上去
         gc = g["repo_url"].split("gitcode.com/", 1)[1]
         try:
-            get(f"https://api.gitcode.com/api/v5/repos/{gc}/commits/{g['commit']}")
+            get(f"{GITCODE_API}/repos/{gc}/commits/{g['commit']}")
             add(True, f"GitCode 上不登录也能看到提交 {g['commit'][:7]}：仓库是公开的，提交已经推上去了")
         except urllib.error.HTTPError:
             add(False, f"GitCode 上不登录看不到提交 {g['commit'][:7]}：仓库还没公开，或者还没推上去")
@@ -965,26 +1046,26 @@ def cmd_number(args):
     ap.add_argument("target", help="登记评论的链接、火种 issue 链接或评论 id")
     ap.add_argument("--issue", type=int)
     ap.add_argument("--repo")
+    ap.add_argument("--host", choices=["github", "gitcode"])
     a = ap.parse_args(args)
 
     if not (REL / "relay.json").exists():
         die("没有 .relay/relay.json，先跑 relay.py init")
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8"))
 
-    repo = a.repo or (rec.get("issue") or {}).get("repo") or rec.get("hub") or HUB.get("repo")
+    host = a.host or (rec.get("issue") or {}).get("host") or "github"
+    repo = a.repo or (rec.get("issue") or {}).get("repo") or (hub_repo_for("gitcode") if host == "gitcode" else (rec.get("hub") or HUB.get("repo")))
     issue_num = a.issue if a.issue is not None else (rec.get("issue") or {}).get("number")
     cid = None
 
-    cm_url = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)#issuecomment-(\d+)", a.target)
-    iss_url = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)/?$", a.target)
-    if cm_url:
-        repo, issue_num, cid = cm_url.group(1), int(cm_url.group(2)), int(cm_url.group(3))
-    elif iss_url:
-        repo, issue_num, cid = iss_url.group(1), int(iss_url.group(2)), 0
+    im = parse_issue_url(a.target)
+    if im:
+        host, repo, issue_num, cid_hit = im
+        cid = cid_hit if cid_hit is not None else 0
     elif re.match(r"^\d+$", a.target.strip()):
         cid = int(a.target.strip())
     else:
-        m = re.search(r"issuecomment-(\d+)", a.target)
+        m = re.search(r"(?:issuecomment-|note_|comment[-_])(\d+)", a.target)
         if m:
             cid = int(m.group(1))
         else:
@@ -994,16 +1075,18 @@ def cmd_number(args):
         slug=rec.get("seed"),
         repo=repo,
         issue_num=issue_num,
-        hub_repo=repo,
+        hub_repo=HUB.get("repo") or (repo if host == "github" else None),
         allow_hub_scan=True,
+        host=host,
     )
     hit = resolve_target_node(nodes, issue_num=issue_num, comment_id=cid)
     if not hit:
         if live_err:
-            die("连不上 GitHub API 补读最新评论，稍后再试一次。")
+            die("连不上平台 API 补读最新评论，稍后再试一次。")
         die("没在链上找到这条记录：base 写错了、JSON 坏了，或者还没发到对应的火种 issue。")
 
     parsed = parse_ref(hit.get("ref")) or {}
+    hit_host = parsed.get("host") or host or (c["issues"][-1].get("host") if c.get("issues") else "github")
     hit_repo = parsed.get("repo") or repo or (c["issues"][-1]["repo"] if c.get("issues") else None)
     hit_issue = parsed.get("issue") or issue_num or (c["issues"][-1]["number"] if c.get("issues") else None)
     hit_comment = hit.get("comment", parsed.get("comment", cid))
@@ -1015,7 +1098,7 @@ def cmd_number(args):
     if canonical_slug:
         rec["seed"] = canonical_slug
     if hit_issue is not None:
-        rec["issue"] = {"host": "github", "repo": hit_repo, "number": int(hit_issue)}
+        rec["issue"] = {"host": normalize_host(hit_host), "repo": hit_repo, "number": int(hit_issue)}
     (REL / "relay.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
     out({
@@ -1029,6 +1112,7 @@ def cmd_number(args):
             repo=hit_repo,
             issue=hit_issue,
             comment=hit_comment,
+            host=hit_host,
         ),
     })
 
@@ -1044,6 +1128,7 @@ def cmd_card(_):
             repo=iss.get("repo") or rec.get("hub"),
             issue=iss.get("number"),
             comment=rec.get("comment"),
+            host=iss.get("host", "github"),
         )
     sep = "&" if url and "?" in url else "?"
     out({
@@ -1068,14 +1153,23 @@ def cmd_env(_):
     if shutil.which("gh"):
         r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
         gh = r.returncode == 0
+    gc_bin = shutil.which("gitcode") or shutil.which("gc")
+    gc_logged = False
+    if gc_bin:
+        r = subprocess.run([gc_bin, "auth", "status", "--no-interactive"], capture_output=True, text=True)
+        gc_logged = r.returncode == 0
     out({
         "git": bool(shutil.which("git")),
+        "gitcode_cli": bool(gc_bin),
+        "gitcode_logged_in": gc_logged,
         "gh_logged_in": gh,
         "online": online,
         "gitcode_online": gitcode,
         "remote": git_info()["repo_url"],
         "in_repo": sh("git", "rev-parse", "--is-inside-work-tree") == "true",
+        "default_host": default_hub_host(),
         "hub": HUB.get("repo") or None,
+        "hubs": HUB.get("hubs") or configured_hubs(),
     })
 
 

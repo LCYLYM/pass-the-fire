@@ -6,7 +6,7 @@
 
 每接一棒，星图上亮一颗。聚是一团火，散作满天星。
 
-[打开星图](https://github.syal.site/) · [看所有火种](https://github.com/LCYLYM/pass-the-fire/issues) · [放一颗火种](https://github.com/LCYLYM/pass-the-fire/issues/new?template=seed.md) · [装技能](#装技能)
+[打开星图](https://github.syal.site/) · [GitCode 仓库与火种（国内推荐）](https://gitcode.com/2401_88785264/pass-the-fire/issues) · [GitHub 仓库与火种](https://github.com/LCYLYM/pass-the-fire/issues) · [装技能](#装技能)
 
 <img src="site/preview/relay.gif" width="320" alt="一棒一棒亮起来的星图，高潮那一拍红圈荡开">
 
@@ -82,15 +82,18 @@ flowchart LR
 
 ## 第一次用
 
-技能会先问你一句：有 GitHub 或 GitCode 的账号吗，平时在哪个工具里写东西。
+传火在 **GitCode** 和 **GitHub** 都同步了公开仓库和登记处，两个平台都可以访问、按自己习惯来；**默认推荐用 GitCode**（中文界面、国内打开快、小白上手最省心）。技能开头会先问你一句：有 GitCode 或 GitHub 的账号吗，平时在哪个工具里写东西。
 
-| 你是 | 建议 |
-| --- | --- |
-| 有 GitHub 账号，会推代码 | 作品放 GitHub，一个账号走完全程 |
-| 第一次用、没有账号、不太会 git | 作品放 **GitCode**：中文界面，国内打开快，技能一步一步带你建仓库、推上去 |
-| 在华为码道（CodeArts）、果办（OfficeAce）等国内工具里做的 | 作品放 **GitCode** |
+| 你是 | 推荐平台 | 说明 |
+| --- | --- | --- |
+| 第一次用、没有账号、不太会 git | **GitCode（默认推荐）** | 中文界面，国内打开快；技能一步一步带你建仓库、推作品、发登记评论，一个账号走完全程 |
+| 在华为码道（CodeArts）、果办（OfficeAce）等国内工具里做的 | **GitCode（默认推荐）** | 国内工具直连 GitCode 更稳，一个账号走完全程 |
+| 习惯用 GitHub，网络顺畅 | **GitHub** | 按你的习惯来，一个 GitHub 账号同样能走完全程 |
 
-作品放在 GitCode 上，星图、接棒、检查都照常能用。登记处目前在 GitHub，发登记评论要一个 GitHub 账号；没有的话，技能把评论全文交给你，可以请朋友代发，星图上显示的还是你的名字。新手怎么一步一步走，见 [skills/pass-the-fire/references/start.md](skills/pass-the-fire/references/start.md)。
+- **GitCode 公开仓库与登记处（国内推荐）**：https://gitcode.com/2401_88785264/pass-the-fire
+- **GitHub 公开仓库与登记处**：https://github.com/LCYLYM/pass-the-fire
+
+两端登记的火种和接棒，星图网页都会直接读取，每日存档也会统一归档进 `registry/`。新手一步一步怎么走，见 [skills/pass-the-fire/references/start.md](skills/pass-the-fire/references/start.md)。
 
 ## 出片
 

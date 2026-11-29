@@ -184,7 +184,7 @@ class GitHub:
 
 
 class GitCode(GitHub):
-    """GitCode 开放接口（v5，和 Gitee 同形）。未在真实仓库上跑过，字段名以官方文档为准。"""
+    """GitCode 开放接口（v5）。公开仓库支持匿名读取 issue、评论与提交。"""
     name = "gitcode"
 
     def __init__(self, repo, token):

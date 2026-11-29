@@ -21,10 +21,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Archive issues into registry/
+      - name: Archive GitHub issues into registry/
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 tools/registry/archive.py --repo "$GITHUB_REPOSITORY"
+        run: python3 tools/registry/archive.py --repo "$GITHUB_REPOSITORY" --host github
+
+      - name: Archive GitCode issues into registry/
+        if: github.event.repository.visibility == 'public'
+        env:
+          GITCODE_HUB: "2401_88785264/pass-the-fire"
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          if [ -n "$GITCODE_HUB" ]; then
+            python3 tools/registry/archive.py --repo "$GITCODE_HUB" --host gitcode
+          fi
 
       - name: Verify hash chains
         run: python3 tools/registry/archive.py --repo "$GITHUB_REPOSITORY" --verify

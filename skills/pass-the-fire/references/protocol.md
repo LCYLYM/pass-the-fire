@@ -75,9 +75,9 @@
 
 - 每个火种各自从 `R-001` 数起：issue 正文是 `R-001`，之后每条有效的 `/relay` 评论加一。对外说的时候带上火种名：「接 猫猫记账本 R-007」。
 - 存进 `registry/` 以后，编号就不再变了：原评论被改、被删，issue 被关，存档都不动。
-- 每条记录都有永久不变的稳定身份 `ref`：火种是 `github:owner/repo#<issue>`，接棒是 `github:owner/repo#<issue>/<comment_id>`。分享链接同时携带 `issue` 与 `comment`（如 `?seed=<slug>&issue=1&comment=104&me=R-002`），在首次存档前可自动回退直读 issue，存档后即使经历删评、记录者续链或火种名冲突改名，旧链接仍指向同一棒。
-- 还没存档的新评论，存档脚本、星图网页和技能按完全一致的规则现算：读取该火种名下**全部**已挂载 issue 中 `comment.id > last_comment` 的增量评论，统一按 `(created_at, issue_number, comment_id)` 升序合并后再顺序编号。
-- `registry/index.json` 为每颗火种记录 `issues`（含全部已挂载的开/关 issue），便于网页和技能通过 `(repo, issue)` 优先命中存档。
+- 每条记录都有永久不变的稳定身份 `ref`：火种是 `<host>:owner/repo#<issue>`，接棒是 `<host>:owner/repo#<issue>/<comment_id>`（`<host>` 为 `gitcode` 或 `github`）。分享链接同时携带 `issue` 与 `comment`（GitCode 火种自动带 `host=gitcode`，如 `?seed=<slug>&host=gitcode&repo=...&issue=1&comment=104&me=R-002`），在首次存档前可自动回退直读 issue，存档后即使经历删评、记录者续链或火种名冲突改名，旧链接仍指向同一棒。
+- 还没存档的新评论，存档脚本、星图网页和技能按完全一致的规则现算：读取该火种名下**全部**已挂载 issue（GitCode 与 GitHub 均支持）中 `comment.id > last_comment` 的增量评论，统一按 `(created_at, issue_number, comment_id)` 升序合并后再顺序编号。
+- `registry/index.json` 为每颗火种记录 `issues`（含 `host`、`repo`、`number` 与开/关状态），便于网页和技能通过 `(host, repo, issue)` 优先命中存档。
 
 ## 存档和哈希链
 
@@ -122,4 +122,8 @@ python3 tools/registry/archive.py --repo hub/pass-the-fire --verify
 
 ## 两个平台
 
-登记处当前放在 GitHub，登记评论要用 GitHub 账号发。作品本身放哪都行，GitCode 上的作品 `relay.py check` 会匿名读一次提交来核对公开和推送。存档脚本预留了 GitCode v5 接口（`--host gitcode`），给以后在 GitCode 上开登记处用，还没在真实仓库上跑过。同一个火种只在一个平台登记。
+传火同时维护 **GitCode（默认推荐，国内访问快、小白友好）** 和 **GitHub** 两个公开登记处仓库：
+
+- 作品可以放在 GitCode、GitHub 或任意公开 git 仓库，`relay.py check` 会对 GitCode 和 GitHub 均做真实公开性与提交核对。
+- 登记处两端互通：在 GitCode 登记处开的火种 `ref` 以 `gitcode:` 开头，在 GitHub 登记处开的火种 `ref` 以 `github:` 开头；星图网页直接跨域读取两端接口，每日存档 `archive.yml` 也会统一抓取两端 issue 写入同一份 `registry/` 哈希链。
+- 同一个火种只在一个平台登记，避免同一条链两头分叉。

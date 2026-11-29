@@ -2,5 +2,16 @@
  "host": "github",
  "repo": "LCYLYM/pass-the-fire",
  "branch": "main",
- "site": "https://github.syal.site/"
+ "site": "https://github.syal.site/",
+ "default_host": "gitcode",
+ "hubs": {
+  "gitcode": {
+   "repo": "2401_88785264/pass-the-fire",
+   "url": "https://gitcode.com/2401_88785264/pass-the-fire"
+  },
+  "github": {
+   "repo": "LCYLYM/pass-the-fire",
+   "url": "https://github.com/LCYLYM/pass-the-fire"
+  }
+ }
 }

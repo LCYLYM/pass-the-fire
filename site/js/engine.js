@@ -7,8 +7,8 @@ const PTF = window.PTF = window.PTF || {};
 PTF.styles = PTF.styles || {}; PTF.order = PTF.order || [];
 PTF.style = (key, def) => { PTF.styles[key] = def; if (!PTF.order.includes(key)) PTF.order.push(key); };
 
-// 登记处。publish 脚本会填上公开仓库；网址里的 ?hub= 优先
-const CONFIG = { hub: 'LCYLYM/pass-the-fire', branch: 'main', music: 'newbg' };
+// 登记处。publish 脚本会填上公开仓库；网址里的 ?hub= / ?host= 优先
+const CONFIG = { hub: 'LCYLYM/pass-the-fire', gitcodeHub: '2401_88785264/pass-the-fire', branch: 'main', music: 'newbg' };
 
 // ---------------------------------------------------------------- 小工具，画法文件也用
 const SERIF = '"Songti SC","Noto Serif CJK SC","Source Han Serif SC",STSong,serif';
@@ -391,10 +391,17 @@ function controls() {
   $('close').onclick = closeDrawer;
   $('demo').onclick = showDemo;
   $('load').onclick = () => {
-    const repo = ($('repo').value.trim() || HUB).replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, ''), issue = $('issue').value.trim();
+    const raw = $('repo').value.trim();
+    const isGC = /^https?:\/\/gitcode\.com\//i.test(raw) || /^gitcode:/i.test(raw);
+    const repo = (raw || (CONFIG.gitcodeHub || HUB))
+      .replace(/^https?:\/\/(?:github|gitcode)\.com\//i, '')
+      .replace(/^(?:github|gitcode):/i, '')
+      .replace(/\/+$/, '');
+    const issue = $('issue').value.trim();
     if (!P.REPO_SLUG_RE.test(repo) || !/^\d+$/.test(issue)) return say('还差仓库地址和 issue 编号。');
+    const host = isGC || (CONFIG.gitcodeHub && repo === CONFIG.gitcodeHub) ? 'gitcode' : 'github';
     meId = meComment = meRef = meIssue = null;
-    loadChain({ repo, issue });
+    loadChain({ repo, issue, host });
   };
 }
 function save(name, href) { const a = document.createElement('a'); a.download = name; a.href = href; a.click(); }
@@ -485,13 +492,19 @@ function toData(meta, list) {
   for (const n of nodes) if (n.graft && !ids.has(n.graft)) n.graft = null;
   return { title: String(meta.title || '').slice(0, 16), quote: meta.quote || null, quoteBy: meta.quoteBy || null, curated: !!meta.curated, nodes, slots };
 }
-async function fetchIssueInfo(repo, issue) {
-  const r = await fetch(`https://api.github.com/repos/${repo}/issues/${issue}`);
+function normalizeHost(h) { return h === 'gitcode' ? 'gitcode' : 'github'; }
+function issueApiBase(repo, host = 'github') {
+  return normalizeHost(host) === 'gitcode'
+    ? `https://api.gitcode.com/api/v5/repos/${repo}`
+    : `https://api.github.com/repos/${repo}`;
+}
+async function fetchIssueInfo(repo, issue, host = 'github') {
+  const r = await fetch(`${issueApiBase(repo, host)}/issues/${issue}`);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
-async function fetchIssueComments(repo, issue) {
-  const api = `https://api.github.com/repos/${repo}/issues/${issue}/comments`;
+async function fetchIssueComments(repo, issue, host = 'github') {
+  const api = `${issueApiBase(repo, host)}/issues/${issue}/comments`;
   let all = [];
   for (let p = 1; p <= 30; p++) {
     const r = await fetch(`${api}?per_page=100&page=${p}`);
@@ -503,9 +516,10 @@ async function fetchIssueComments(repo, issue) {
   return all;
 }
 const blank = extra => ({ title: '', nodes: [{ id: 'R-001', kind: 'seed', by: '' }], slots: [], ...extra });
-async function loadDirectIssue(repo, issue) {
-  const [info, cms] = await Promise.all([fetchIssueInfo(repo, issue), fetchIssueComments(repo, issue)]);
-  const built = P.buildIssueChain(repo, issue, info, cms, 'github');
+async function loadDirectIssue(repo, issue, host = 'github') {
+  const effHost = normalizeHost(host);
+  const [info, cms] = await Promise.all([fetchIssueInfo(repo, issue, effHost), fetchIssueComments(repo, issue, effHost)]);
+  const built = P.buildIssueChain(repo, issue, info, cms, effHost);
   const d = built.meta ? toData(built.meta, built.nodes) : null;
   if (!d) {
     data = blank({ dark: true }); restart();
@@ -524,16 +538,17 @@ async function loadArchivedSeed(slug, opts = {}) {
   const chain = await r.json();
   let issues = Array.isArray(chain.issues) ? chain.issues.map(i => ({ ...i })) : [];
   if (opts.issueNum != null && opts.repo) {
-    const inChain = issues.some(i => (i.host || 'github') === 'github' && i.repo === opts.repo && Number(i.number) === opts.issueNum);
+    const wantHost = normalizeHost(opts.host);
+    const inChain = issues.some(i => normalizeHost(i.host) === wantHost && i.repo === opts.repo && Number(i.number) === opts.issueNum);
     if (!inChain) {
       // 检查是否是未归档的记录者 issue；如果不是（同名冲突新火种），不混用旧存档
       let attached = false;
       try {
-        const info = await fetchIssueInfo(opts.repo, opts.issueNum);
+        const info = await fetchIssueInfo(opts.repo, opts.issueNum, wantHost);
         const { payload } = P.parseBlock(info.body || '', 'seed');
         const head = payload?.continues && typeof payload.continues === 'object' ? payload.continues.head : null;
         if (head && Array.isArray(chain.nodes) && chain.nodes.some(n => n.hash === head)) {
-          issues.push({ host: 'github', repo: opts.repo, number: opts.issueNum, role: 'recorder', last_comment: 0 });
+          issues.push({ host: wantHost, repo: opts.repo, number: opts.issueNum, role: 'recorder', last_comment: 0 });
           attached = true;
         }
       } catch (e) {}
@@ -546,17 +561,20 @@ async function loadArchivedSeed(slug, opts = {}) {
     return node;
   }).filter(Boolean);
   let merged = baseList;
-  const ghIssues = issues.filter(i => (i.host || 'github') === 'github');
-  if (ghIssues.length) {
+  const liveIssues = issues.filter(i => !i.host || i.host === 'github' || i.host === 'gitcode');
+  if (liveIssues.length) {
     try {
       // 全有或全无：任一 issue 拉取失败时不应用残缺增量，回退已归档节点
-      const batches = await Promise.all(ghIssues.map(async i => ({
-        host: 'github',
-        repo: i.repo,
-        number: Number(i.number),
-        last_comment: Number(i.last_comment || 0),
-        comments: await fetchIssueComments(i.repo, i.number),
-      })));
+      const batches = await Promise.all(liveIssues.map(async i => {
+        const h = normalizeHost(i.host);
+        return {
+          host: h,
+          repo: i.repo,
+          number: Number(i.number),
+          last_comment: Number(i.last_comment || 0),
+          comments: await fetchIssueComments(i.repo, i.number, h),
+        };
+      }));
       merged = P.mergeLiveComments(baseList, batches);
     } catch (e) {}
   }
@@ -566,19 +584,20 @@ async function loadArchivedSeed(slug, opts = {}) {
   window.__ptf.ok = true; window.__ptf.error = null;
   return { ok: true };
 }
-async function loadChain({ seed, repo, issue }) {
+async function loadChain({ seed, repo, issue, host }) {
   closeDrawer(); say(''); data = blank({ loading: true }); restart();
   window.__ptf.ok = false; window.__ptf.error = null;
   const issueNum = issue && /^\d+$/.test(String(issue)) ? Number(issue) : null;
   const validRepo = repo && P.REPO_SLUG_RE.test(repo) ? repo : null;
-  const retry = () => loadChain({ seed, repo, issue });
+  const effHost = host ? normalizeHost(host) : (validRepo && CONFIG.gitcodeHub && validRepo === CONFIG.gitcodeHub ? 'gitcode' : 'github');
+  const retry = () => loadChain({ seed, repo, issue, host: effHost });
   try {
-    // 1. 带有 issue 时优先查 index.json 按 (repo, issue) 找 canonical slug（兼容删评与 slug 冲突改名）
+    // 1. 带有 issue 时优先查 index.json 按 (host, repo, issue) 找 canonical slug（兼容删评与 slug 冲突改名）
     if (issueNum !== null && validRepo && REGISTRY) {
       try {
         const idxRes = await fetch(`${REGISTRY}/index.json`, { cache: 'no-store' });
         if (idxRes.ok) {
-          const matchedSlug = P.findSeedInIndex(await idxRes.json(), validRepo, issueNum, 'github');
+          const matchedSlug = P.findSeedInIndex(await idxRes.json(), validRepo, issueNum, effHost);
           if (matchedSlug) {
             const res = await loadArchivedSeed(matchedSlug);
             if (res.ok) return;
@@ -589,23 +608,23 @@ async function loadChain({ seed, repo, issue }) {
     // 2. 尝试按 seed 读存档；未归档或 slug 冲突时若带有 issue 则无缝回退直读 issue
     if (seed) {
       if (REGISTRY) {
-        const res = await loadArchivedSeed(seed, { repo: validRepo, issueNum });
+        const res = await loadArchivedSeed(seed, { repo: validRepo, issueNum, host: effHost });
         if (res.ok) return;
         if ((res.missing || res.collision) && issueNum !== null && validRepo) {
-          await loadDirectIssue(validRepo, issueNum);
+          await loadDirectIssue(validRepo, issueNum, effHost);
           return;
         }
         return fail(retry, `没有找到火种 ${seed} 的存档。`);
       }
       if (issueNum !== null && validRepo) {
-        await loadDirectIssue(validRepo, issueNum);
+        await loadDirectIssue(validRepo, issueNum, effHost);
         return;
       }
       return fail(retry, '没有配置登记处（hub / registry），没法按 seed 读取。');
     }
     // 3. 仅有 repo + issue：直读 issue
     if (issueNum !== null && validRepo) {
-      await loadDirectIssue(validRepo, issueNum);
+      await loadDirectIssue(validRepo, issueNum, effHost);
       return;
     }
     fail(retry, '链接里的 repo 或 issue 参数不对。');
@@ -635,12 +654,13 @@ PTF.boot = () => {
     return;
   }
   controls(); drawerClicks(); pointers(); marks(); restart(); marks();
-  const qSeed = params.get('seed'), qIssue = params.get('issue'), qRepo = params.get('repo') || HUB;
+  const qSeed = params.get('seed'), qIssue = params.get('issue'), qHost = params.get('host');
+  const qRepo = params.get('repo') || (qHost === 'gitcode' && CONFIG.gitcodeHub ? CONFIG.gitcodeHub : HUB);
   let boot = Promise.resolve();
   if (params.has('seed') || params.has('issue')) {
-    if (qRepo && $('repo')) $('repo').value = qRepo;
+    if (qRepo && $('repo')) $('repo').value = qHost === 'gitcode' ? `gitcode:${qRepo}` : qRepo;
     if (qIssue && $('issue')) $('issue').value = qIssue;
-    boot = loadChain({ seed: qSeed, repo: qRepo, issue: qIssue });
+    boot = loadChain({ seed: qSeed, repo: qRepo, issue: qIssue, host: qHost });
   } else {
     window.__ptf.ok = true; window.__ptf.error = null;
   }
