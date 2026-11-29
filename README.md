@@ -8,11 +8,13 @@
 
 [打开星图](https://github.syal.site/) · [GitCode 仓库与火种（国内推荐）](https://gitcode.com/2401_88785264/pass-the-fire/issues) · [GitHub 仓库与火种](https://github.com/LCYLYM/pass-the-fire/issues) · [装技能](#装技能)
 
-<img src="site/preview/relay.gif" width="320" alt="一棒一棒亮起来的星图，高潮那一拍红圈荡开">
+<img src="site/preview/cover.jpg" alt="传火：做到一半的作品，交给下一个人。三种画法：灯阵、工业、手稿">
 
 </div>
 
 ## 它是怎么传下去的
+
+<p align="center"><img src="site/preview/relay.gif" width="320" alt="一棒一棒亮起来的星图，高潮那一拍红圈荡开"></p>
 
 ```mermaid
 flowchart LR
@@ -68,7 +70,9 @@ flowchart LR
 
 ## 装技能
 
-把 `skills/pass-the-fire/` 整个文件夹放进你的 AI 工具的技能目录（Claude Code 是 `~/.claude/skills/`，其它工具按各自的说明），然后对它说：
+把 `skills/pass-the-fire/` 整个文件夹放进你的 AI 工具的技能目录（Claude Code 是 `~/.claude/skills/`，其它工具按各自的说明），然后叫它一声，比如「传火是什么」。第一次见面它会先给你看一眼星图，用两句话说清，再问你想先做哪件：放出去、接一棒，还是先看看别人放了什么。回个数字就行。
+
+熟了以后直接说：
 
 | 你说 | 它做 |
 | --- | --- |
@@ -78,11 +82,11 @@ flowchart LR
 | 做完了，帮我登记 | 检查、写信、生成登记评论给你看，你同意了再发；给你星图链接和笔记初稿 |
 | 做张卡 / 做个视频 | 星图封面和带配乐的视频 |
 
-技能只用 Python 标准库，整个文件夹 12 个文件、不到 100 KB。推作品、发评论之前都会先把全文给你看，你说可以才发。别人仓库里的命令不会自动跑。
+技能只用 Python 标准库，整个文件夹 13 个文件、不到 200 KB。推作品、发评论之前都会先把全文给你看，你说可以才发。别人仓库里的命令不会自动跑。
 
 ## 第一次用
 
-传火在 **GitCode** 和 **GitHub** 都同步了公开仓库和登记处，两个平台都可以访问、按自己习惯来；**默认推荐用 GitCode**（中文界面、国内打开快、小白上手最省心）。技能开头会先问你一句：有 GitCode 或 GitHub 的账号吗，平时在哪个工具里写东西。
+传火在 **GitCode** 和 **GitHub** 都同步了公开仓库和登记处，两个平台都可以访问、按自己习惯来；**默认推荐用 GitCode**（中文界面、国内打开快、小白上手最省心）。等你要把作品放到网上的那一步，技能才会问你有没有 GitCode 或 GitHub 的账号；没有就带你注册 GitCode。在华为云码道这类工具里，可以一键连接 GitCode，登录和推送都在工具里点就行。
 
 | 你是 | 推荐平台 | 说明 |
 | --- | --- | --- |

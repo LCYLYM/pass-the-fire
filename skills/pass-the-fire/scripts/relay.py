@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """传火技能的脚本。只用 Python 标准库；所有会往外发东西的动作都只打印，不自己发。
 
+  relay.py hello [--offline]           第一次见面：宣传图、现在有哪些火种在传、当前目录的状态
   relay.py env                         看看有没有 git / gh / 网络
   relay.py find 猫猫记账本 R-001        在登记处找到那一棒：仓库、提交、信
   relay.py find <星图或 issue 链接>     支持 ?seed=、?repo=&issue=、评论链接与未归档火种
@@ -34,6 +35,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HUB_FILE = Path(os.environ.get("PTF_HUB_FILE") or (HERE.parent / "references" / "hub.json"))
+# 只记一件事：这台电脑上的用户见过开场介绍没有。写不进去就当每次都是第一次，不报错
+STATE_DIR = Path(os.environ.get("PTF_STATE_DIR") or (Path.home() / ".pass-the-fire"))
 HUB = json.loads(HUB_FILE.read_text(encoding="utf-8"))
 GITHUB_API = os.environ.get("PTF_GITHUB_API", "https://api.github.com").rstrip("/")
 GITCODE_API = os.environ.get("PTF_GITCODE_API", "https://api.gitcode.com/api/v5").rstrip("/")
@@ -1138,6 +1141,74 @@ def cmd_card(_):
     })
 
 
+def cmd_hello(args):
+    ap = argparse.ArgumentParser(prog="relay.py hello", add_help=True)
+    ap.add_argument("--offline", action="store_true", help="不去登记处读现在有哪些火种")
+    a = ap.parse_args(args)
+
+    marker = STATE_DIR / "seen"
+    first_time = not marker.exists()
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        if first_time:
+            marker.write_text(datetime.now(timezone.utc).replace(microsecond=0).isoformat() + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+    in_repo = sh("git", "rev-parse", "--is-inside-work-tree") == "true"
+    rec = {}
+    if (REL / "relay.json").exists():
+        try:
+            rec = json.loads((REL / "relay.json").read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            rec = {}
+    if rec:
+        first_time = False  # 这个项目里已经传过火，不是第一次
+    project = {
+        "in_repo": in_repo,
+        "remote": git_info()["repo_url"] if in_repo else None,
+        "has_changes": bool(sh("git", "status", "--porcelain")) if in_repo else None,
+        "relay": {k: rec.get(k) for k in ("kind", "seed", "base", "id", "title") if rec.get(k)} or None,
+    }
+
+    site = HUB.get("site") or None
+    local = HERE.parent / "assets" / "cover.jpg"
+    intro = {
+        "cover": (site + "preview/cover.jpg") if site else None,
+        "motion": (site + "preview/relay.gif") if site else None,
+        "cover_local": str(local) if local.exists() else None,
+        "demo": site,
+    }
+
+    seeds, seeds_err = [], None
+    if not a.offline:
+        idx = fetch_index()
+        if idx is None:
+            seeds_err = "读不到登记处，可能没网"
+        for s in sorted((idx or {}).get("seeds", []), key=lambda s: -int(s.get("count") or 0))[:5]:
+            if not isinstance(s, dict) or not s.get("title"):
+                continue
+            iss = (s.get("issues") or [{}])[0] if isinstance(s.get("issues"), list) else {}
+            n = int(s.get("count") or 0)
+            seeds.append({
+                "title": s["title"],
+                "batons": n,
+                "say": f"接 {s['title']} R-{n:03d}" if n else None,
+                "star_map": star_url(slug=s.get("slug"), host=iss.get("host") or "github",
+                                     repo=iss.get("repo") if iss.get("host") == "gitcode" else None),
+            })
+
+    out({
+        "first_time": first_time,
+        "intro": intro,
+        "seeds": seeds,
+        "seeds_error": seeds_err,
+        "project": project,
+        "default_host": default_hub_host(),
+        "hubs": {h: {"repo": r, "issues": f"https://{h}.com/{r}/issues"} for h, r in configured_hubs().items()},
+    })
+
+
 def cmd_env(_):
     online = True
     try:
@@ -1174,6 +1245,7 @@ def cmd_env(_):
 
 
 CMDS = {
+    "hello": cmd_hello,
     "env": cmd_env,
     "find": cmd_find,
     "init": cmd_init,
