@@ -1,0 +1,125 @@
+{
+ "slug": "lunch-pick",
+ "title": "今天中午吃什么",
+ "quote": "今天中午吃什么",
+ "issues": [
+  {
+   "host": "github",
+   "repo": "LCYLYM/pass-the-fire",
+   "number": 1,
+   "role": "seed",
+   "last_comment": 7242113836,
+   "state": "open"
+  }
+ ],
+ "nodes": [
+  {
+   "kind": "seed",
+   "title": "用 SVG 七色球抽一道午饭",
+   "by": "RyaoVen",
+   "login": "RyaoVen",
+   "source": {
+    "repo_url": "https://github.com/RyaoVen/lunch-pick",
+    "commit": "36f370c"
+   },
+   "letter": {
+    "at": "可以从九道备选午饭里抽一道，也可以只抽米饭、粉面或轻食。 点「抽一球」后，七颗 SVG 彩球在玻璃舱里翻滚，落球后显示菜名。 再抽一次会跳过刚抽中的菜。",
+    "pit": "保留直接打开网页就能抽选的做法，离线也能用。 改菜单时，记得让页面上的分类和 `menus` 对应。",
+    "next": "今天晚上吃什么？；今天中午喝什么？；今天中午去哪里玩？"
+   },
+   "wishes": [
+    "今天晚上吃什么？",
+    "今天中午喝什么？",
+    "今天中午去哪里玩？"
+   ],
+   "id": "R-001",
+   "ref": "github:LCYLYM/pass-the-fire#1",
+   "at": "2026-11-28T15:31:16Z",
+   "prev": null,
+   "hash": "0651fa9afd6124bbdf25deb6238834e98a94df7fc8ee1eef2e9d2aa266deceae"
+  },
+  {
+   "kind": "remix",
+   "base": "R-001",
+   "title": "七色球改抽晚餐，可切换午饭菜单",
+   "by": "RyaoVen",
+   "login": "RyaoVen",
+   "source": {
+    "repo_url": "https://github.com/RyaoVen/dinner-pick",
+    "commit": "eab9ecc"
+   },
+   "letter": {
+    "at": "七色球摇奖机现在默认抽晚餐，也可以切到原来的午饭菜单。 两份菜单各有九道菜，都可以按米饭、粉面或轻食抽选，彩球落槽后揭晓。 再抽时会跳过当前菜单上次抽中的菜。",
+    "pit": "两份菜单共用分类选项，改菜单时让 `meals` 里的分类和页面对应。 摇奖期间会锁住菜单切换，让落球和菜名始终对应同一次抽选。",
+    "next": "添三道家常晚餐；按家里食材筛选；两人各抽一道"
+   },
+   "wishes": [
+    "添三道家常晚餐",
+    "按家里食材筛选",
+    "两人各抽一道"
+   ],
+   "fills": "今天晚上吃什么？",
+   "id": "R-002",
+   "ref": "github:LCYLYM/pass-the-fire#1/7241758595",
+   "at": "2026-11-28T15:49:06Z",
+   "prev": "0651fa9afd6124bbdf25deb6238834e98a94df7fc8ee1eef2e9d2aa266deceae",
+   "hash": "52d5a3f610f3990e90e613bb294242ce3f3f85f45f46acc4f3ba2a73eb30a3f9"
+  },
+  {
+   "kind": "remix",
+   "base": "R-001",
+   "title": "七色球改抽午间饮品",
+   "by": "RyaoVen",
+   "login": "RyaoVen",
+   "source": {
+    "repo_url": "https://github.com/RyaoVen/lunch-drink",
+    "commit": "00773bc"
+   },
+   "letter": {
+    "at": "可以用七色球从九款午间饮品中抽一杯，也可以按茶饮、奶饮或果饮筛选。 彩球落槽后揭晓饮品，再抽会跳过刚抽中的那杯。",
+    "pit": "修改饮品分类时，让 `menus` 和页面上的选项对应。 保留直接打开网页就能使用的做法，离线也可以抽。",
+    "next": "加三款无糖饮品；按冷热筛选；生成今日饮品卡"
+   },
+   "wishes": [
+    "加三款无糖饮品",
+    "按冷热筛选",
+    "生成今日饮品卡"
+   ],
+   "fills": "今天中午喝什么？",
+   "id": "R-003",
+   "ref": "github:LCYLYM/pass-the-fire#1/7241966411",
+   "at": "2026-11-28T16:05:28Z",
+   "prev": "52d5a3f610f3990e90e613bb294242ce3f3f85f45f46acc4f3ba2a73eb30a3f9",
+   "hash": "6557f92e2bf8be4b6800003831c12ea5564644d243a0319ac444695e0b4325b1"
+  },
+  {
+   "kind": "remix",
+   "base": "R-001",
+   "title": "七色球改抽午间去处",
+   "by": "RyaoVen",
+   "login": "RyaoVen",
+   "source": {
+    "repo_url": "https://github.com/RyaoVen/lunch-outing",
+    "commit": "691300b"
+   },
+   "letter": {
+    "at": "用七色球从九种午间去处里抽一个，可以按散步、室内或逛店筛选。 彩球落槽后会显示去处，再抽会跳过刚抽中的选项。",
+    "pit": "清单放的是通用场所类型。调整分类时，让 `places` 和页面上的选项对应。 保留直接打开网页就能抽选的做法，离线也能用。",
+    "next": "加三个雨天去处；按午休时长筛选；从自己的地点清单抽"
+   },
+   "wishes": [
+    "加三个雨天去处",
+    "按午休时长筛选",
+    "从自己的地点清单抽"
+   ],
+   "fills": "今天中午去哪里玩？",
+   "id": "R-004",
+   "ref": "github:LCYLYM/pass-the-fire#1/7242113836",
+   "at": "2026-11-28T16:16:38Z",
+   "prev": "6557f92e2bf8be4b6800003831c12ea5564644d243a0319ac444695e0b4325b1",
+   "hash": "fd74b46687f3393f23b418cce5391573788023de9ab1f06dedfe8d91f89af3e4"
+  }
+ ],
+ "head": "fd74b46687f3393f23b418cce5391573788023de9ab1f06dedfe8d91f89af3e4",
+ "archived_at": "2026-11-29T00:47:29Z"
+}
