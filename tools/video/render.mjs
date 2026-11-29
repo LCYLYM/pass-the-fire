@@ -10,7 +10,7 @@
 //   --workers 4   同时开几个页面一起画（默认按 CPU 数，最多 6）
 //
 // 帧是歌里时间的纯函数，所以可以几个页面分头画、最后按顺序拼。
-// 声音按页面给的 segments 从歌里剪出来再接上。快版的声音是一整段，从高潮前五小节顺着放；只有画面开头那一小节先放高潮时的样子。
+// 声音按页面给的 segments 从歌里剪出来再接上（快版开头那一小节是高潮，然后跳回高潮前四小节）。
 // 找 Chrome 的顺序：环境变量 CHROME → Playwright 缓存里的 headless shell → Chrome for Testing → 系统 Chrome。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,6 +21,7 @@ import {fileURLToPath} from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SITE = path.join(ROOT, 'site');
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const args = process.argv.slice(2);
 const flag = n => args.includes('--' + n);
 const opt = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d; };
@@ -78,20 +79,33 @@ const q = new URLSearchParams(opt('query', '')); q.set('render', '1'); q.set('st
 for (const k of ['me', 'sample']) if (opt(k)) q.set(k, opt(k));
 const url = `http://127.0.0.1:${server.address().port}/index.html?${q}`;
 
-// 开一个页面，等它把数据和字体都准备好
+// 开一个页面，等它把数据和字体都准备好；读取失败时立刻报错退出，不渲染错误画面
 async function openPage() {
   const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
   const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
   const page = (m, p) => send(m, p, sessionId);
   const evaluate = async expr => { const r = await page('Runtime.evaluate', {expression: expr, awaitPromise: true, returnByValue: true}); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   await page('Runtime.enable'); await page('Page.enable'); await page('Page.navigate', {url});
-  for (let i = 0; i < 600 && !(await evaluate('!!(window.__ptf && window.__ptf.ready)').catch(() => false)); i++) await new Promise(r => setTimeout(r, 100));
+  let status = null;
+  for (let i = 0; i < 600; i++) {
+    status = await evaluate('window.__ptf ? { ready: !!window.__ptf.ready, ok: !!window.__ptf.ok, error: window.__ptf.error || null } : null').catch(() => null);
+    if (status && status.ready) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  if (!status || !status.ready) {
+    console.error('页面加载超时，星图未就绪');
+    process.exit(1);
+  }
+  if (!status.ok) {
+    console.error(`星图数据加载失败：${status.error || '未知错误'}`);
+    process.exit(1);
+  }
   await evaluate('document.fonts.ready.then(() => 1)');
   return {evaluate, frame: async t => Buffer.from((await evaluate(`window.__ptf.frame(${t})`)).split(',')[1], 'base64')};
 }
 
 const first = await openPage();
-const info = await first.evaluate('window.__ptf && window.__ptf.ready && window.__ptf.info()');
+const info = await first.evaluate('window.__ptf && window.__ptf.ready && window.__ptf.ok && window.__ptf.info()');
 if (!info) { console.error('页面没准备好'); process.exit(1); }
 const W0 = await first.evaluate('document.getElementById("c").width'), H0 = await first.evaluate('document.getElementById("c").height');
 const W = Math.round(W0 * SCALE / 2) * 2, H = Math.round(H0 * SCALE / 2) * 2;
@@ -105,7 +119,17 @@ if (STILLS) {
   const files = [];
   for (const [i, t] of times.entries()) { const f = path.join(out, `s${i}_${t.toFixed(2)}.jpg`); fs.writeFileSync(f, await first.frame(t)); files.push(f); }
   const cols = Math.min(4, files.length), rows = Math.ceil(files.length / cols);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', ...files.flatMap(f => ['-i', f]), '-filter_complex', files.map((_, i) => `[${i}]scale=360:-2[v${i}]`).join(';') + ';' + files.map((_, i) => `[v${i}]`).join('') + `xstack=inputs=${files.length}:layout=` + files.map((_, i) => `${(i % cols) ? Array.from({length: i % cols}, () => 'w0').join('+') : '0'}_${Math.floor(i / cols) ? Array.from({length: Math.floor(i / cols)}, () => 'h0').join('+') : '0'}`).join('|') + (files.length < cols * rows ? ':fill=black' : ''), path.join(out, 'sheet.jpg')]);
+  const sheetPath = path.join(out, 'sheet.jpg');
+  try {
+    execFileSync(FFMPEG, ['-v', 'error', '-y', ...files.flatMap(f => ['-i', f]), '-filter_complex', files.map((_, i) => `[${i}]scale=360:-2[v${i}]`).join(';') + ';' + files.map((_, i) => `[v${i}]`).join('') + `xstack=inputs=${files.length}:layout=` + files.map((_, i) => `${(i % cols) ? Array.from({length: i % cols}, () => 'w0').join('+') : '0'}_${Math.floor(i / cols) ? Array.from({length: Math.floor(i / cols)}, () => 'h0').join('+') : '0'}`).join('|') + (files.length < cols * rows ? ':fill=black' : ''), sheetPath]);
+  } catch (e) {
+    console.error(`拼图失败（ffmpeg）：${e.message}`);
+    process.exit(1);
+  }
+  if (!fs.existsSync(sheetPath) || fs.statSync(sheetPath).size === 0) {
+    console.error(`ffmpeg 未生成有效拼图：${sheetPath}`);
+    process.exit(1);
+  }
   console.log(`${files.length} 张 + sheet.jpg -> ${out}`);
   process.exit(0);
 }
@@ -114,31 +138,53 @@ if (STILLS) {
 fs.mkdirSync(path.dirname(out), {recursive: true});
 const music = !NO_MUSIC && info.music ? path.join(SITE, 'music', info.music) : null;
 const segs = info.segments, total = info.total;
-// 首尾相接的段合成一段，不在接口处淡入淡出；最开头淡入 0.25 秒
-const runs = []; for (const s of segs) { const r = runs[runs.length - 1]; if (r && Math.abs(r.from + r.dur - s.from) < 1e-3) r.dur += s.dur; else runs.push({ from: s.from, dur: s.dur }); }
-const audioFilter = runs.map((s, i) => `[1:a]atrim=start=${s.from.toFixed(3)}:end=${(s.from + s.dur).toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=${i ? '0.006' : '0.25'},afade=t=out:st=${Math.max(0, s.dur - .006).toFixed(3)}:d=0.006[a${i}]`).join(';')
-  + ';' + runs.map((_, i) => `[a${i}]`).join('') + `concat=n=${runs.length}:v=0:a=1,afade=t=out:st=${Math.max(0, total - 1.6).toFixed(3)}:d=1.6[a]`;
-const ff = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
+const audioFilter = segs.map((s, i) => `[1:a]atrim=start=${s.from.toFixed(3)}:end=${(s.from + s.dur).toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:d=0.006,afade=t=out:st=${Math.max(0, s.dur - .006).toFixed(3)}:d=0.006[a${i}]`).join(';')
+  + ';' + segs.map((_, i) => `[a${i}]`).join('') + `concat=n=${segs.length}:v=0:a=1,afade=t=out:st=${Math.max(0, total - 1.6).toFixed(3)}:d=1.6[a]`;
+const ff = spawn(FFMPEG, ['-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
   ...(music ? ['-i', music, '-filter_complex', audioFilter, '-map', '0:v', '-map', '[a]'] : []),
   '-vf', `scale=${W}:${H}`, '-c:v', 'libx264', '-preset', SCALE < 1 ? 'veryfast' : 'medium', '-crf', SCALE < 1 ? '23' : '17', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
   ...(music ? ['-c:a', 'aac', '-b:a', '192k', '-shortest'] : []), out], {stdio: ['pipe', 'inherit', 'inherit']});
+let ffErr = null, ffClosed = false;
+const ffExit = new Promise(resolve => {
+  ff.once('error', err => { ffErr = err; ffClosed = true; resolve({code: null, signal: null, err}); });
+  ff.once('close', (code, signal) => { ffClosed = true; resolve({code, signal, err: ffErr}); });
+});
+ff.stdin.on('error', err => { ffErr = ffErr || err; });
+
 const N = Math.ceil(total * FPS), T0 = Date.now();
 const pages = [first]; while (pages.length < WORKERS) pages.push(await openPage());
 const done = new Map(); let next = 0, written = 0;
 async function flush() {
-  while (done.has(written)) { const buf = done.get(written); done.delete(written); written++; if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r)); }
+  while (done.has(written)) {
+    if (ffClosed || ffErr) { done.clear(); return; }
+    const buf = done.get(written); done.delete(written); written++;
+    if (!ff.stdin.write(buf)) await Promise.race([new Promise(r => ff.stdin.once('drain', r)), ffExit]);
+  }
 }
 let flushing = Promise.resolve();
 await Promise.all(pages.map(async p => {
-  while (next < N) {
+  while (next < N && !ffClosed && !ffErr) {
     const i = next++; done.set(i, await p.frame(i / FPS));
     flushing = flushing.then(flush);
     // 别让画得快的页面跑太远，内存会涨
-    while (i - written > 120) await new Promise(r => setTimeout(r, 20));
+    while (i - written > 120 && !ffClosed && !ffErr) await new Promise(r => setTimeout(r, 20));
     if (i % FPS === 0) process.stdout.write(`\r${(i / FPS).toFixed(0)}/${total.toFixed(0)}s  ${((Date.now() - T0) / 1000).toFixed(0)}s 已用  ${pages.length} 个页面`);
   }
 }));
 await flushing; await flush();
-ff.stdin.end(); await new Promise(r => ff.on('close', r));
+if (!ffClosed) {
+  try { ff.stdin.end(); } catch (e) {}
+}
+const {code, signal, err} = await ffExit;
+if (err || code !== 0 || signal || ffErr) {
+  try { if (fs.existsSync(out)) fs.rmSync(out, {force: true}); } catch (e) {}
+  console.error(`\n编码失败：${err ? err.message : ffErr ? ffErr.message : `ffmpeg 退出码 ${code}${signal ? ` (signal ${signal})` : ''}`}`);
+  process.exit(1);
+}
+if (!fs.existsSync(out) || fs.statSync(out).size === 0) {
+  try { if (fs.existsSync(out)) fs.rmSync(out, {force: true}); } catch (e) {}
+  console.error(`\n编码器虽返回 0，但未生成有效文件：${out}`);
+  process.exit(1);
+}
 console.log(`\n${out}  ${N} 帧  ${((Date.now() - T0) / 1000).toFixed(1)}s`);
 process.exit(0);

@@ -3,22 +3,23 @@
 
   relay.py env                         看看有没有 git / gh / 网络
   relay.py find 猫猫记账本 R-001        在登记处找到那一棒：仓库、提交、信
-  relay.py find <星图链接>              链接里带 ?seed=…&me=… 也行
-  relay.py init --base R-001 --seed cat-ledger --title "这一棒做了什么" [--by 昵称] [--kind remix] [--graft R-004]
-                [--wish-by 许愿人] [--fills 填的是哪个空位] [--follows 遵循的规范或模板]
+  relay.py find <星图或 issue 链接>     支持 ?seed=、?repo=&issue=、评论链接与未归档火种
+  relay.py init --base R-001 --seed cat-ledger [--issue 1] --title "这一棒做了什么"
+                [--by 昵称] [--kind remix] [--graft R-004] [--wish-by 许愿人] [--fills 空位] [--follows 规范]
   relay.py init --seed cat-ledger --name 猫猫记账本 --title "…" --quote "发起人的一句原话"   （放火种：不写 --base）
-                                       在当前项目写 .relay/relay.json 和一封空信 .relay/letter.md
-  relay.py check                       登记前的检查（信的格式、许可证、密钥、提交是否已推送、仓库是否公开）
-  relay.py comment                     生成登记评论全文（/relay + JSON），打印出来给用户看
-  relay.py seed-issue                  放火种：生成登记处 issue 的正文
-  relay.py number <评论链接或 id>       登记以后：算出自己拿到的编号，写回 .relay/relay.json
-  relay.py card                        星图、封面、视频的链接
+                                       在当前项目写 .relay/relay.json 和空白信模板 .relay/letter.md
+  relay.py check                       登记前的检查（信的内容、许可证、密钥、工作区干净、.relay 已提交且推送）
+  relay.py comment                     生成登记评论全文（/relay + JSON，动态绑定当前已提交 HEAD）
+  relay.py seed-issue                  放火种：生成登记处 issue 正文（动态绑定当前已提交 HEAD）
+  relay.py number <评论或 issue 链接>   登记以后：算出编号与稳定身份 ref，写回 .relay/relay.json（兼容首次存档前）
+  relay.py card                        星图、封面、视频的稳定分享链接
 
 登记处（hub）在 references/hub.json。项目里的记录都在 .relay/ 下：
-  .relay/relay.json   这一棒是谁、接的谁、代码在哪、遵循什么许可（机器读）
+  .relay/relay.json   这一棒是谁、接的谁、遵循什么许可、登记后的稳定身份（机器读）
   .relay/letter.md    信（人读，也是下一棒拿到的东西）
 """
 
+import argparse
 import json
 import os
 import re
@@ -28,14 +29,32 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-HUB = json.loads((HERE.parent / "references" / "hub.json").read_text(encoding="utf-8"))
+HUB_FILE = Path(os.environ.get("PTF_HUB_FILE") or (HERE.parent / "references" / "hub.json"))
+HUB = json.loads(HUB_FILE.read_text(encoding="utf-8"))
+GITHUB_API = os.environ.get("PTF_GITHUB_API", "https://api.github.com").rstrip("/")
+RAW_BASE = os.environ.get("PTF_RAW_BASE", "https://raw.githubusercontent.com").rstrip("/")
+
 REL = Path(".relay")
+MAX_BODY = 20000
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 NODE_ID = re.compile(r"^R-\d{3,}$")
+HASH = re.compile(r"^[0-9a-f]{64}$")
+COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+URL_SEG_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$")
+IPV4_RE = re.compile(r"^\d+(?:\.\d+){3}$")
+FORBIDDEN_URL_RE = re.compile(r"[\x00-\x1f\x7f\s@?#\\;|&$`'\"<>]")
+FORBIDDEN_PATH_RE = re.compile(r"[\x00-\x1f\x7f\\;|&$`'\"<>?*]")
+REF_RE = re.compile(r"^([a-z0-9-]+):([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#(\d+)(?:/(\d+))?$")
 BLOCK = re.compile(r"^\s*/(seed|relay)\s*```(?:json)?\s*(.*?)```", re.S)
 SECTIONS = ["我走到这里了", "这个坑别踩", "剩下的，交给你"]
+REQUIRED_SECTIONS = [SECTIONS[0], SECTIONS[2]]
+PLACEHOLDER_LINE = re.compile(r"^(?:[.\-_*•…\s]+|todo)$", re.I)
 SECRET = re.compile(r"(AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_-]{35})")
 
 
@@ -48,6 +67,13 @@ def die(msg):
     sys.exit(1)
 
 
+def run_git(*args):
+    try:
+        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def sh(*cmd):
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout.strip()
@@ -58,38 +84,193 @@ def sh(*cmd):
 def get(url, raw=False):
     req = urllib.request.Request(url, headers={"User-Agent": "pass-the-fire-skill", "Accept": "application/vnd.github+json"})
     tok = os.environ.get("GITHUB_TOKEN")
-    if tok and "api.github.com" in url:
+    if tok and (url.startswith(GITHUB_API) or "api.github.com" in url):
         req.add_header("Authorization", f"Bearer {tok}")
     with urllib.request.urlopen(req, timeout=20) as r:
         data = r.read().decode("utf-8")
     return data if raw else json.loads(data)
 
 
-def need_hub():
-    if not HUB.get("repo"):
+def need_hub(hub_repo=None):
+    repo = hub_repo or HUB.get("repo")
+    if not repo:
         die("references/hub.json 里还没填登记处仓库。直接给我星图链接或者火种的 issue 链接也能接。")
+    return repo
 
 
-def registry_url(path):
-    return f"https://raw.githubusercontent.com/{HUB['repo']}/{HUB.get('branch', 'main')}/registry/{path}"
+def registry_url(path, hub_repo=None, branch=None):
+    repo = hub_repo or HUB.get("repo")
+    br = branch or HUB.get("branch", "main")
+    return f"{RAW_BASE}/{repo}/{br}/registry/{path}"
 
 
-# ---------------------------------------------------------------- 读链：存档 + 存档之后的新评论（和星图网页同一套编号规则）
-def parse(body):
-    m = BLOCK.match(body or "")
+# ---------------------------------------------------------------- 统一协议：解析、来源校验、跨 issue 排序与编号
+def clean_str(v, n):
+    return v.strip()[:n] if isinstance(v, str) and v.strip() else None
+
+
+def iso_ms(ts):
+    if not isinstance(ts, str) or not ts.strip():
+        return 0
+    try:
+        dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp() * 1000)
+    except ValueError:
+        return 0
+
+
+def normalize_repo_url(v):
+    if not isinstance(v, str):
+        return None
+    raw = v.strip()
+    if not raw or len(raw) > 200 or not raw.startswith("https://") or FORBIDDEN_URL_RE.search(raw):
+        return None
+    try:
+        u = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return None
+    if u.scheme != "https" or u.username or u.password or u.query or u.fragment or u.port is not None:
+        return None
+    host = (u.hostname or "").lower()
+    if "." not in host or IPV4_RE.match(host) or ":" in host:
+        return None
+    if any(not HOST_LABEL_RE.match(lbl) for lbl in host.split(".")):
+        return None
+    segs = [seg for seg in u.path.rstrip("/").split("/") if seg]
+    if len(segs) < 2:
+        return None
+    for seg in segs:
+        if seg in (".", "..") or seg.startswith("-") or not URL_SEG_RE.match(seg):
+            return None
+    return raw.rstrip("/")
+
+
+def clean_commit(v):
+    if not isinstance(v, str):
+        return None
+    t = v.strip()
+    return t.lower() if COMMIT_RE.match(t) else None
+
+
+def clean_subpath(v):
+    if not isinstance(v, str):
+        return None
+    t = v.strip()
+    if not t or len(t) > 200 or t.startswith("/") or t.endswith("/") or t.startswith("-") or FORBIDDEN_PATH_RE.search(t):
+        return None
+    for seg in t.split("/"):
+        if not seg or seg in (".", "..") or seg.startswith("-"):
+            return None
+    return t
+
+
+def clean_source(src):
+    if not isinstance(src, dict):
+        return None
+    repo_url = normalize_repo_url(src.get("repo_url"))
+    if not repo_url:
+        return None
+    res = {"repo_url": repo_url}
+    commit = clean_commit(src.get("commit"))
+    if commit:
+        res["commit"] = commit
+    sub = clean_subpath(src.get("path"))
+    if sub:
+        res["path"] = sub
+    return res
+
+
+def validate_source_for_handoff(node):
+    src = node.get("source")
+    warnings = []
+    if not isinstance(src, dict):
+        return False, ["缺少有效的代码来源（source.repo_url 缺失或不合法）"]
+    repo_url = normalize_repo_url(src.get("repo_url"))
+    if not repo_url:
+        warnings.append("仓库地址不是合法的 https:// 仓库链接")
+    commit = clean_commit(src.get("commit"))
+    if not commit:
+        warnings.append("缺少有效的固定提交号（必须是 7–40 位十六进制 commit）")
+    if "path" in src and not clean_subpath(src.get("path")):
+        warnings.append("子目录 path 不合法")
+    return not warnings, warnings
+
+
+def parse_ref(ref):
+    if not isinstance(ref, str):
+        return None
+    m = REF_RE.match(ref)
     if not m:
         return None
+    return {"host": m.group(1), "repo": m.group(2), "issue": int(m.group(3)), "comment": int(m.group(4)) if m.group(4) is not None else 0}
+
+
+def make_ref(host, repo, issue_num, comment_id=0):
+    return f"{host}:{repo}#{issue_num}/{comment_id}" if comment_id else f"{host}:{repo}#{issue_num}"
+
+
+def parse_block(body, expected_kind=None):
+    if not isinstance(body, str) or len(body) > MAX_BODY:
+        return None, None
+    m = BLOCK.match(body)
+    if not m:
+        return None, None
+    kind = m.group(1)
+    if expected_kind and kind != expected_kind:
+        return kind, None
     try:
         p = json.loads(m.group(2))
     except json.JSONDecodeError:
+        return kind, None
+    return kind, p if isinstance(p, dict) else None
+
+
+def clean_node(p, login, nid, ref=None, issue_num=None, comment_id=None, live=False, force_kind=None):
+    title = clean_str(p.get("title"), 40)
+    if not title:
         return None
-    return p if isinstance(p, dict) and isinstance(p.get("title"), str) and p["title"].strip() else None
+    src = clean_source(p.get("source"))
+    letter_raw = p.get("letter") if isinstance(p.get("letter"), dict) else {}
+    letter = {k: clean_str(letter_raw.get(k), 200) for k in ("at", "pit", "next") if clean_str(letter_raw.get(k), 200)} or None
+    parsed_ref = parse_ref(ref or p.get("ref"))
+    node_ref = ref or p.get("ref")
+    node_issue = issue_num if issue_num is not None else (parsed_ref["issue"] if parsed_ref else None)
+    node_comment = comment_id if comment_id is not None else (parsed_ref["comment"] if parsed_ref else None)
+    base = p.get("base") if isinstance(p.get("base"), str) and NODE_ID.match(p.get("base")) else None
+    kind = force_kind or ("remix" if p.get("kind") == "remix" else ("seed" if p.get("kind") == "seed" else "continue"))
+    rec = {
+        "id": nid,
+        "kind": kind,
+        "base": None if kind == "seed" else base,
+        "title": title,
+        "by": clean_str(p.get("by"), 20) or login,
+        "login": login,
+        "source": src,
+        "letter": letter,
+        "wishes": [w.strip()[:16] for w in p.get("wishes", []) if isinstance(w, str) and w.strip()][:3] if isinstance(p.get("wishes"), list) else [],
+        "wish_by": clean_str(p.get("wish_by"), 20),
+        "fills": clean_str(p.get("fills"), 16),
+        "grafts": [g for g in p.get("grafts", []) if isinstance(g, str) and NODE_ID.match(g)][:1] if isinstance(p.get("grafts"), list) else [],
+        "ref": node_ref,
+        "issue": node_issue,
+        "comment": node_comment,
+        "hash": p.get("hash"),
+    }
+    if live:
+        rec["live"] = True
+    return {k: v for k, v in rec.items() if v not in (None, [], {}) or k in ("comment",)}
 
 
-def comments(repo, number):
+def fetch_issue(repo, number):
+    return get(f"{GITHUB_API}/repos/{repo}/issues/{number}")
+
+
+def fetch_comments(repo, number):
     out_, page = [], 1
     while page <= 30:
-        batch = get(f"https://api.github.com/repos/{repo}/issues/{number}/comments?per_page=100&page={page}")
+        batch = get(f"{GITHUB_API}/repos/{repo}/issues/{number}/comments?per_page=100&page={page}")
         out_ += batch
         if len(batch) < 100:
             break
@@ -97,99 +278,379 @@ def comments(repo, number):
     return out_
 
 
-def chain(slug):
-    """返回 (存档, 全部棒)。全部棒 = 存档里的 + 最后一个 issue 上存档之后的新评论。"""
-    c = get(registry_url(f"seeds/{urllib.parse.quote(slug)}.json"))
-    nodes = list(c["nodes"])
-    last = c["issues"][-1] if c.get("issues") else None
-    if last and last.get("host") == "github":
+def merge_live_comments(archived_nodes, issue_batches):
+    nodes = [dict(n) for n in archived_nodes]
+    ids = {n["id"] for n in nodes}
+    seen = {n["ref"] for n in nodes if n.get("ref")}
+    candidates = []
+    for batch in issue_batches:
+        host = batch.get("host", "github")
+        repo = batch["repo"]
+        issue_num = int(batch["number"])
+        wm = int(batch.get("last_comment", 0))
+        for cm in batch.get("comments", []):
+            cid = int(cm.get("id") or 0)
+            if not cid or cid <= wm:
+                continue
+            ref = make_ref(host, repo, issue_num, cid)
+            if ref in seen:
+                continue
+            candidates.append((iso_ms(cm.get("created_at")), issue_num, cid, ref, cm))
+
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    for _, issue_num, cid, ref, cm in candidates:
+        if ref in seen:
+            continue
+        _, p = parse_block(cm.get("body"), expected_kind="relay")
+        if not p:
+            continue
+        nid = f"R-{len(nodes) + 1:03d}"
+        node = clean_node(
+            p,
+            (cm.get("user") or {}).get("login") or cm.get("login"),
+            nid,
+            ref=ref,
+            issue_num=issue_num,
+            comment_id=cid,
+            live=True,
+            force_kind="seed" if not nodes else ("remix" if p.get("kind") == "remix" else "continue"),
+        )
+        if not node:
+            continue
+        if nodes and node.get("base") not in ids:
+            continue
+        nodes.append(node)
+        ids.add(nid)
+        seen.add(ref)
+    return nodes
+
+
+def fetch_index(hub_repo=None, branch=None):
+    repo = hub_repo or HUB.get("repo")
+    if not repo:
+        return None
+    try:
+        return get(registry_url("index.json", hub_repo=repo, branch=branch))
+    except (urllib.error.URLError, json.JSONDecodeError):
+        return None
+
+
+def find_slug_in_index(index_data, repo, issue_num, host="github"):
+    if not isinstance(index_data, dict):
+        return None
+    for s in index_data.get("seeds", []):
+        for i in s.get("issues", []):
+            if i.get("host", "github") == host and i.get("repo") == repo and int(i.get("number", -1)) == int(issue_num):
+                return s["slug"]
+    return None
+
+
+def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, expected_issue=None):
+    repo = hub_repo or HUB.get("repo")
+    if not repo:
+        return None, None, "no_hub", False
+    try:
+        c = get(registry_url(f"seeds/{urllib.parse.quote(slug)}.json", hub_repo=repo, branch=branch))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None, None, "missing", False
+        raise
+    issues = [dict(i) for i in c.get("issues", [])]
+    if expected_repo and expected_issue is not None:
+        in_chain = any(i.get("host", "github") == "github" and i.get("repo") == expected_repo and int(i.get("number", -1)) == int(expected_issue) for i in issues)
+        if not in_chain:
+            attached = False
+            try:
+                info = fetch_issue(expected_repo, expected_issue)
+                _, p = parse_block(info.get("body"), expected_kind="seed")
+                cont = p.get("continues") if isinstance(p, dict) and isinstance(p.get("continues"), dict) else None
+                if cont and isinstance(cont.get("head"), str) and HASH.match(cont["head"]) and c.get("head") == cont["head"] and all(i.get("state") == "closed" for i in issues):
+                    issues.append({"host": "github", "repo": expected_repo, "number": int(expected_issue), "role": "recorder", "last_comment": 0})
+                    attached = True
+            except (urllib.error.URLError, KeyError):
+                pass
+            if not attached:
+                return None, None, "collision", False
+
+    archived_nodes = []
+    for n in c.get("nodes", []):
+        node = clean_node(n, n.get("login"), n["id"], ref=n.get("ref"), force_kind=n.get("kind"))
+        if node:
+            archived_nodes.append(node)
+
+    gh_issues = [i for i in issues if i.get("host", "github") == "github"]
+    live_error = False
+    nodes = archived_nodes
+    if gh_issues:
         try:
-            ids = {n["id"] for n in nodes}
-            for cm in comments(last["repo"], last["number"]):
-                if cm["id"] <= last.get("last_comment", 0):
-                    continue
-                p = parse(cm.get("body"))
-                if not p or p.get("base") not in ids:
-                    continue
-                nid = f"R-{len(nodes) + 1:03d}"
-                nodes.append({**p, "id": nid, "login": (cm.get("user") or {}).get("login"), "live": True, "comment": cm["id"]})
-                ids.add(nid)
+            # 全有或全无：任一 issue 拉取失败时不应用残缺增量
+            batches = [
+                {
+                    "host": "github",
+                    "repo": i["repo"],
+                    "number": int(i["number"]),
+                    "last_comment": int(i.get("last_comment", 0)),
+                    "comments": fetch_comments(i["repo"], int(i["number"])),
+                }
+                for i in gh_issues
+            ]
+            nodes = merge_live_comments(archived_nodes, batches)
         except (urllib.error.URLError, KeyError):
-            pass
-    return c, nodes
+            live_error = True
+    c_out = {**c, "issues": issues}
+    return c_out, nodes, "ok", live_error
 
 
 def issue_chain(repo, number):
-    """没有登记处存档时：直接读火种 issue，正文是 R-001，评论按顺序往下编。"""
-    info = get(f"https://api.github.com/repos/{repo}/issues/{number}")
-    nodes, ids = [], set()
-    for cm in [{"id": 0, "body": info.get("body"), "user": info.get("user")}] + comments(repo, number):
-        p = parse(cm.get("body"))
-        if not p or (nodes and p.get("base") not in ids):
-            continue
-        nid = f"R-{len(nodes) + 1:03d}"
-        nodes.append({**p, "id": nid, "kind": "seed" if not nodes else p.get("kind", "continue"), "login": (cm.get("user") or {}).get("login"), "comment": cm["id"]})
-        ids.add(nid)
-    title = (BLOCK.match(info.get("body") or "") and (parse(info["body"]) or {}).get("name")) or info["title"]
-    return {"title": title, "issues": [{"host": "github", "repo": repo, "number": number}]}, nodes
+    """没有登记处存档时：直接读火种 issue，正文只认 /seed（非 continues），评论只认 /relay。"""
+    num = int(number)
+    info = fetch_issue(repo, num)
+    _, p = parse_block(info.get("body"), expected_kind="seed")
+    if not p or isinstance(p.get("continues"), dict):
+        return {"slug": None, "title": info.get("title") or repo, "issues": [{"host": "github", "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, []
+    root = clean_node(
+        p,
+        (info.get("user") or {}).get("login"),
+        "R-001",
+        ref=make_ref("github", repo, num, 0),
+        issue_num=num,
+        comment_id=0,
+        live=True,
+        force_kind="seed",
+    )
+    if not root:
+        return {"slug": None, "title": info.get("title") or repo, "issues": [{"host": "github", "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, []
+    nodes = merge_live_comments([root], [{"host": "github", "repo": repo, "number": num, "last_comment": 0, "comments": fetch_comments(repo, num)}])
+    slug = p.get("slug") if isinstance(p.get("slug"), str) and SLUG.match(p.get("slug")) else None
+    title = clean_str(p.get("name"), 16) or clean_str(info.get("title"), 16) or root["title"][:16]
+    return {"slug": slug, "title": title, "issues": [{"host": "github", "repo": repo, "number": num, "role": "seed", "state": info.get("state")}]}, nodes
 
 
-def resolve_slug(name):
-    idx = get(registry_url("index.json"))
-    for s in idx.get("seeds", []):
-        if name in (s["slug"], s["title"]):
-            return s["slug"]
-    hits = [s for s in idx.get("seeds", []) if name in s["title"]]
-    if len(hits) == 1:
-        return hits[0]["slug"]
-    die(f"登记处里没有叫「{name}」的火种。" + (f"像的有：{'、'.join(h['title'] for h in hits)}" if hits else "让对方给你星图链接也行。"))
+def find_unarchived_seed_issue(name, hub_repo):
+    """首次存档前：按火种名或 slug 扫描登记处仓库的 /seed issue 作为兜底。"""
+    if not hub_repo:
+        return None
+    exact, partial = [], []
+    try:
+        for page in range(1, 6):
+            batch = get(f"{GITHUB_API}/repos/{hub_repo}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}")
+            for i in batch:
+                if "pull_request" in i:
+                    continue
+                _, p = parse_block(i.get("body"), expected_kind="seed")
+                if not p or isinstance(p.get("continues"), dict):
+                    continue
+                slug = p.get("slug") if isinstance(p.get("slug"), str) and SLUG.match(p.get("slug")) else None
+                title = clean_str(p.get("name"), 16) or clean_str(i.get("title"), 16) or ""
+                if name in (slug, title):
+                    exact.append(int(i["number"]))
+                elif name and name in title:
+                    partial.append((int(i["number"]), title))
+            if len(batch) < 100:
+                break
+    except urllib.error.URLError:
+        return None
+    if len(exact) == 1:
+        return exact[0]
+    if not exact and len(partial) == 1:
+        return partial[0][0]
+    return None
+
+
+def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=None, allow_hub_scan=False):
+    """统一链解析：优先按 (repo, issue) 查 index.json -> 查 seeds/<slug>.json -> 回退直读 issue。"""
+    eff_hub = hub_repo or HUB.get("repo")
+    eff_repo = repo or eff_hub
+    # 1. 有 issue 时优先查 index.json 反向映射（处理删评与 slug 冲突改名）
+    if issue_num is not None and eff_repo and eff_hub:
+        idx = fetch_index(eff_hub, branch)
+        mapped = find_slug_in_index(idx, eff_repo, issue_num)
+        if mapped:
+            c, nodes, status, live_err = load_archived_chain(mapped, hub_repo=eff_hub, branch=branch)
+            if status == "ok":
+                return mapped, c, nodes, live_err
+
+    # 2. 尝试按 slug 读存档
+    if slug and eff_hub:
+        c, nodes, status, live_err = load_archived_chain(
+            slug, hub_repo=eff_hub, branch=branch, expected_repo=eff_repo, expected_issue=issue_num
+        )
+        if status == "ok":
+            return slug, c, nodes, live_err
+        if status in ("missing", "collision") and issue_num is not None and eff_repo:
+            c2, nodes2 = issue_chain(eff_repo, issue_num)
+            return c2.get("slug") or slug, c2, nodes2, False
+        if status == "missing" and allow_hub_scan and eff_hub:
+            found_num = find_unarchived_seed_issue(slug, eff_hub)
+            if found_num is not None:
+                c2, nodes2 = issue_chain(eff_hub, found_num)
+                return c2.get("slug") or slug, c2, nodes2, False
+        if status == "missing":
+            die(f"登记处里还没有火种「{slug}」的存档。如果这是今天刚放的火种，请带上火种 issue 链接或 --issue 编号。")
+
+    # 3. 直接按 repo + issue 读
+    if issue_num is not None and eff_repo:
+        c2, nodes2 = issue_chain(eff_repo, issue_num)
+        return c2.get("slug") or slug, c2, nodes2, False
+
+    die("缺少火种信息：请提供火种名、星图链接或火种 issue 链接。")
+
+
+def resolve_slug_or_issue(name, hub_repo=None):
+    repo = need_hub(hub_repo)
+    idx = fetch_index(repo)
+    if idx:
+        seeds = idx.get("seeds", [])
+        for s in seeds:
+            if name in (s["slug"], s["title"]):
+                return s["slug"], None
+        hits = [s for s in seeds if name in s["title"]]
+        if len(hits) == 1:
+            return hits[0]["slug"], None
+        if len(hits) > 1:
+            die(f"登记处里没有叫「{name}」的火种。像的有：{'、'.join(h['title'] for h in hits)}")
+    num = find_unarchived_seed_issue(name, repo)
+    if num is not None:
+        return None, num
+    die(f"登记处里没有叫「{name}」的火种。让对方给你星图链接或火种 issue 链接也行。")
+
+
+def resolve_target_node(nodes, nid=None, ref=None, issue_num=None, comment_id=None, default_last=False):
+    if ref:
+        short = re.match(r"^(\d+)/(\d+)$", ref)
+        if short:
+            i_num, c_num = int(short.group(1)), int(short.group(2))
+            return next((n for n in nodes if (n.get("issue") == i_num and n.get("comment") == c_num) or str(n.get("ref", "")).endswith(f"#{i_num}/{c_num}")), None)
+        return next((n for n in nodes if n.get("ref") == ref), None)
+    if comment_id is not None:
+        cid = int(comment_id)
+        if issue_num is not None:
+            return next((n for n in nodes if (n.get("issue") == int(issue_num) and n.get("comment") == cid) or str(n.get("ref", "")).endswith(f"#{int(issue_num)}/{cid}") or (cid == 0 and str(n.get("ref", "")).endswith(f"#{int(issue_num)}"))), None)
+        return next((n for n in nodes if n.get("comment") == cid or str(n.get("ref", "")).endswith(f"/{cid}")), None)
+    if nid:
+        return next((n for n in nodes if n["id"] == nid), None)
+    return nodes[-1] if default_last else nodes[0]
+
+
+def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=None):
+    eff_hub = hub_repo or HUB.get("repo") or repo or ""
+    site = HUB.get("site")
+    if not site and eff_hub and "/" in eff_hub:
+        owner, name = eff_hub.split("/", 1)
+        site = f"https://{owner.lower()}.github.io/{name}/"
+    if not site:
+        return None
+    q = {}
+    if slug:
+        q["seed"] = slug
+    if repo and HUB.get("repo") and repo != HUB.get("repo"):
+        q["repo"] = repo
+    elif repo and not HUB.get("repo"):
+        q["repo"] = repo
+    if issue is not None:
+        q["issue"] = str(int(issue))
+    if comment is not None and int(comment) > 0:
+        q["comment"] = str(int(comment))
+    if nid and nid != "R-001":
+        q["me"] = nid
+    return site + ("?" + urllib.parse.urlencode(q) if q else "")
 
 
 def cmd_find(args):
     if not args:
-        die("用法：relay.py find 火种名 R-001  或  relay.py find <星图链接>")
-    slug = None
-    im = re.match(r"https://github\.com/([^/]+/[^/]+)/issues/(\d+)", args[0])
+        die("用法：relay.py find 火种名 [R-001]  或  relay.py find <星图或 issue 链接>")
+    slug = repo = hub_arg = nid = target_ref = None
+    issue_num = comment_id = None
+    default_last = False
+
+    im = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)(?:#issuecomment-(\d+))?", args[0])
     if im:
-        c, nodes = issue_chain(im.group(1), int(im.group(2)))
-        nid = args[1] if len(args) > 1 else None
-    elif args[0].startswith("http"):
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(args[0]).query)
-        slug, nid = (q.get("seed") or [None])[0], (q.get("me") or [None])[0]
-        if not slug:
-            die("链接里没有 seed=，没法找。")
+        repo, issue_num = im.group(1), int(im.group(2))
+        if im.group(3):
+            comment_id = int(im.group(3))
+        elif len(args) > 1:
+            nid = args[1]
+        else:
+            default_last = True
+    elif args[0].startswith("http://") or args[0].startswith("https://"):
+        parsed = urllib.parse.urlparse(args[0])
+        q = urllib.parse.parse_qs(parsed.query)
+        slug = (q.get("seed") or [None])[0]
+        repo = (q.get("repo") or [None])[0]
+        hub_arg = (q.get("hub") or [None])[0]
+        nid = (q.get("me") or [None])[0] or (args[1] if len(args) > 1 else None)
+        target_ref = (q.get("ref") or [None])[0]
+        q_issue = (q.get("issue") or [None])[0]
+        q_comment = (q.get("comment") or [None])[0]
+        if q_issue:
+            if not q_issue.isdigit():
+                die("链接里的 issue= 必须是数字。")
+            issue_num = int(q_issue)
+        if q_comment:
+            if not q_comment.isdigit():
+                die("链接里的 comment= 必须是数字。")
+            comment_id = int(q_comment)
+        if not slug and issue_num is None:
+            die("链接里没有 seed= 也没有 issue=，没法找。")
+        default_last = not (nid or target_ref or comment_id is not None)
     else:
-        need_hub()
-        slug, nid = resolve_slug(args[0]), (args[1] if len(args) > 1 else "R-001")
-    if slug:
-        c, nodes = chain(slug)
+        slug, issue_num = resolve_slug_or_issue(args[0])
+        nid = args[1] if len(args) > 1 else "R-001"
+
+    canonical_slug, c, nodes, _ = resolve_chain(
+        slug=slug, repo=repo, issue_num=issue_num, hub_repo=hub_arg, allow_hub_scan=True
+    )
     if not nodes:
         die("这里还没有人放火种。")
-    nid = nid or nodes[-1]["id"]
-    node = next((n for n in nodes if n["id"] == nid), None)
+    node = resolve_target_node(nodes, nid=nid, ref=target_ref, issue_num=issue_num, comment_id=comment_id, default_last=default_last)
     if not node:
-        die(f"{c['title']} 里还没有 {nid}，现在一共 {len(nodes)} 棒。")
-    path, n = [], node
-    while n:
-        path.insert(0, n)
-        n = next((x for x in nodes if x["id"] == n.get("base")), None)
-    taken = {x.get("fills") for x in nodes}
-    out({"seed": slug, "title": c["title"], "node": node, "path": [f"{p['id']} {p.get('by') or p.get('login')}：{p['title']}" for p in path],
-         "open_wishes": [w for x in nodes for w in x.get("wishes", []) if w not in taken],
-         "issue": c["issues"][-1], "star_map": star_url(slug, nid) if slug else None})
-
-
-def star_url(slug, nid=None):
-    site = HUB.get("site") or (f"https://{HUB['repo'].split('/')[0]}.github.io/{HUB['repo'].split('/')[1]}/" if HUB.get("repo") else "")
-    return site + "?" + urllib.parse.urlencode({"seed": slug, **({"me": nid} if nid else {})}) if site else None
+        which = target_ref or (f"comment {comment_id}" if comment_id is not None else nid)
+        die(f"{c['title']} 里找不到 {which}，现在一共 {len(nodes)} 棒。")
+    path, cur = [], node
+    while cur:
+        path.insert(0, cur)
+        cur = next((x for x in nodes if x["id"] == cur.get("base")), None)
+    taken = {x.get("fills") for x in nodes if x.get("fills")}
+    src_ok, src_warnings = validate_source_for_handoff(node)
+    last_issue = c["issues"][-1] if c.get("issues") else None
+    node_issue_num = node.get("issue") or (last_issue["number"] if last_issue else None)
+    node_repo = (parse_ref(node.get("ref")) or {}).get("repo") or (last_issue["repo"] if last_issue else repo)
+    out({
+        "seed": canonical_slug,
+        "title": c["title"],
+        "node": node,
+        "path": [f"{p['id']} {p.get('by') or p.get('login')}：{p['title']}" for p in path],
+        "open_wishes": [w for x in nodes for w in x.get("wishes", []) if w not in taken],
+        "issue": last_issue,
+        "source_valid": src_ok,
+        "source_warnings": src_warnings,
+        "star_map": star_url(
+            slug=canonical_slug,
+            nid=node["id"],
+            repo=node_repo,
+            issue=node_issue_num,
+            comment=node.get("comment"),
+            hub_repo=hub_arg,
+        ),
+    })
 
 
 # ---------------------------------------------------------------- 项目里的记录
 def git_info():
-    url = sh("git", "remote", "get-url", "origin")
-    m = re.match(r"(?:git@|https://)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?$", url)
-    return {"repo_url": f"https://{m.group(1)}/{m.group(2)}" if m else None, "commit": sh("git", "rev-parse", "--short=7", "HEAD") or None,
-            "branch": sh("git", "rev-parse", "--abbrev-ref", "HEAD") or None}
+    url = sh("git", "config", "--get", "remote.origin.url") or sh("git", "remote", "get-url", "origin")
+    m = re.match(r"^(?:git@|https://)([^/:]+)[/:]([^/]+/[^/]+?)(?:\.git)?$", url)
+    candidate_url = f"https://{m.group(1)}/{m.group(2)}" if m else url
+    repo_url = normalize_repo_url(candidate_url)
+    head = clean_commit(sh("git", "rev-parse", "HEAD"))
+    branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD") or None
+    return {"repo_url": repo_url, "commit": head, "branch": branch}
+
+
+def head_file(relpath):
+    r = run_git("show", f"HEAD:{relpath}")
+    if r is None or r.returncode != 0:
+        return None
+    return r.stdout
 
 
 def license_name():
@@ -203,52 +664,175 @@ def license_name():
     return None
 
 
+def blank_letter_text():
+    return "\n\n".join(f"## {s}\n" for s in SECTIONS) + "\n"
+
+
 def cmd_init(args):
-    opt = lambda k, d=None: args[args.index(k) + 1] if k in args else d
-    REL.mkdir(exist_ok=True)
-    rec = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else {}
-    base = opt("--base")
-    if base and not NODE_ID.match(base):
+    ap = argparse.ArgumentParser(prog="relay.py init", add_help=True)
+    ap.add_argument("--base")
+    ap.add_argument("--seed")
+    ap.add_argument("--name")
+    ap.add_argument("--title")
+    ap.add_argument("--by")
+    ap.add_argument("--kind", choices=["seed", "continue", "remix"])
+    ap.add_argument("--quote")
+    ap.add_argument("--wish-by", dest="wish_by")
+    ap.add_argument("--fills")
+    ap.add_argument("--follows")
+    ap.add_argument("--graft", action="append")
+    ap.add_argument("--issue", type=int)
+    ap.add_argument("--repo")
+    ap.add_argument("--reset", action="store_true")
+    a = ap.parse_args(args)
+
+    if a.base and not NODE_ID.match(a.base):
         die("--base 要写成 R-001 这样")
-    rec.update({k: v for k, v in {
-        "version": 1, "hub": HUB.get("repo") or None, "seed": opt("--seed", rec.get("seed")), "base": base or rec.get("base"),
-        "kind": "seed" if not base else opt("--kind", rec.get("kind") or "continue"),
-        "follows": opt("--follows", rec.get("follows")), "license": license_name(), "source": git_info(),
-        **{k: opt("--" + k.replace("_", "-"), rec.get(k)) for k in ("title", "by", "name", "quote", "wish_by", "fills")},
-        "grafts": [opt("--graft")] if opt("--graft") else rec.get("grafts"),
-    }.items() if v is not None})
-    rec.setdefault("id", None)
+    if a.base and a.kind == "seed":
+        die("接棒时不能把 --kind 设成 seed，用 continue 或 remix")
+    if a.repo and not REPO_SLUG_RE.match(a.repo):
+        die("--repo 要写成 owner/name 这样")
+    if a.graft:
+        for g_id in a.graft:
+            if not NODE_ID.match(g_id):
+                die("--graft 要写成 R-004 这样")
+
+    REL.mkdir(exist_ok=True)
+    existing = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else {}
+
+    is_new_baton = (
+        not existing
+        or a.reset
+        or bool(existing.get("id"))
+        or (bool(a.base) and (existing.get("kind") == "seed" or existing.get("base") != a.base))
+        or (a.kind == "seed" and existing.get("kind") != "seed")
+    )
+
+    g = git_info()
+    source_meta = {k: v for k, v in g.items() if k in ("repo_url", "branch") and v}
+
+    if is_new_baton:
+        hub_repo = a.repo or existing.get("hub") or HUB.get("repo") or None
+        seed_slug = a.seed or existing.get("seed")
+        issue_entry = None
+        if a.issue is not None:
+            issue_entry = {"host": "github", "repo": hub_repo, "number": a.issue} if hub_repo else {"host": "github", "number": a.issue}
+        elif isinstance(existing.get("issue"), dict):
+            issue_entry = dict(existing["issue"])
+        kind = (a.kind or "continue") if a.base else "seed"
+        rec = {
+            "version": 1,
+            "hub": hub_repo,
+            "seed": seed_slug,
+            "base": a.base if kind != "seed" else None,
+            "kind": kind,
+            "title": a.title,
+            "by": a.by,
+            "name": a.name if kind == "seed" else None,
+            "quote": a.quote if kind == "seed" else None,
+            "wish_by": a.wish_by if kind != "seed" else None,
+            "fills": a.fills if kind != "seed" else None,
+            "follows": a.follows,
+            "grafts": a.graft[:1] if a.graft else None,
+            "license": license_name(),
+            "source": source_meta or None,
+            "issue": issue_entry,
+            "base_commit": g["commit"] if kind != "seed" and g["commit"] else None,
+            "id": None,
+        }
+        rec = {k: v for k, v in rec.items() if v is not None or k == "id"}
+    else:
+        rec = dict(existing)
+        rec["version"] = 1
+        if a.repo:
+            rec["hub"] = a.repo
+        elif not rec.get("hub") and HUB.get("repo"):
+            rec["hub"] = HUB.get("repo")
+        if a.seed:
+            rec["seed"] = a.seed
+        if a.base:
+            rec["base"] = a.base
+            if rec.get("kind") == "seed":
+                rec["kind"] = "continue"
+        if a.kind:
+            if a.kind == "seed" and rec.get("base"):
+                die("当前记录是接棒，不能把 --kind 改回 seed")
+            rec["kind"] = a.kind
+        for field in ("title", "by", "name", "quote", "wish_by", "fills", "follows"):
+            val = getattr(a, field)
+            if val is not None:
+                rec[field] = val
+        if a.graft:
+            rec["grafts"] = a.graft[:1]
+        if a.issue is not None:
+            hub_repo = rec.get("hub") or HUB.get("repo")
+            rec["issue"] = {"host": "github", "repo": hub_repo, "number": a.issue} if hub_repo else {"host": "github", "number": a.issue}
+        lic = license_name()
+        if lic:
+            rec["license"] = lic
+        if source_meta:
+            rec["source"] = source_meta
+        elif isinstance(rec.get("source"), dict):
+            rec["source"].pop("commit", None)
+        rec.setdefault("id", None)
+
     (REL / "relay.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    if not (REL / "letter.md").exists():
-        (REL / "letter.md").write_text("\n\n".join(f"## {s}\n" for s in SECTIONS) + "\n", encoding="utf-8")
-    out(rec)
+
+    letter_path = REL / "letter.md"
+    letter_reset = False
+    if not letter_path.exists():
+        letter_path.write_text(blank_letter_text(), encoding="utf-8")
+    elif is_new_baton:
+        head_ltr = head_file(".relay/letter.md")
+        cur_ltr = letter_path.read_text(encoding="utf-8")
+        if head_ltr is not None and cur_ltr == head_ltr:
+            letter_path.write_text(blank_letter_text(), encoding="utf-8")
+            letter_reset = True
+
+    res = dict(rec)
+    if letter_reset:
+        res["letter_reset"] = True
+    out(res)
 
 
-def read_letter():
-    f = REL / "letter.md"
-    if not f.exists():
-        return None, ["没有 .relay/letter.md，先写信"]
-    text, parts, cur, problems = f.read_text(encoding="utf-8"), {}, None, []
-    for line in text.splitlines():
+def read_letter(text=None):
+    if text is None:
+        f = REL / "letter.md"
+        if not f.exists():
+            return None, ["没有 .relay/letter.md，先写信"]
+        text = f.read_text(encoding="utf-8")
+    cleaned_text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    parts, cur, problems = {}, None, []
+    for line in cleaned_text.splitlines():
         h = re.match(r"^##\s+(.+?)\s*$", line)
         if h:
             cur = h.group(1)
             parts[cur] = []
-        elif cur and line.strip():
-            parts[cur].append(line.strip().lstrip("-").strip())
-    for s in SECTIONS:
-        if s not in parts:
-            problems.append(f"信里缺「{s}」这一段")
-        elif len(parts[s]) > 3:
-            problems.append(f"「{s}」超过三句了")
+        elif cur is not None:
+            item = re.sub(r"^\s*[-*•]+\s*", "", line.strip()).strip()
+            if not item:
+                continue
+            if PLACEHOLDER_LINE.match(item):
+                problems.append(f"「{cur}」里有未填写的占位行")
+                continue
+            parts[cur].append(item)
+    for sec in SECTIONS:
+        if sec not in parts:
+            problems.append(f"信里缺「{sec}」这一段")
+        elif len(parts[sec]) > 3:
+            problems.append(f"「{sec}」超过三句了")
+    for req in REQUIRED_SECTIONS:
+        if req in parts and not parts[req]:
+            problems.append(f"「{req}」还没写内容")
     return parts, problems
 
 
 def cmd_check(_):
     res = []
     add = lambda ok, what: res.append({"ok": ok, "what": what})
+    rec = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else {}
     parts, probs = read_letter()
-    add(not probs, "信的三段格式" + ("" if not probs else "：" + "；".join(probs)))
+    add(not probs, "信的内容与三段格式" + ("" if not probs else "：" + "；".join(probs)))
     lic = license_name()
     add(bool(lic), f"许可证：{lic}" if lic else "没有许可证（建议补一个 MIT，问过用户再加）")
     files = sh("git", "ls-files").splitlines()
@@ -266,51 +850,90 @@ def cmd_check(_):
     env_tracked = [f for f in files if re.search(r"(^|/)\.env(\.|$)", f) and not f.endswith(".example")]
     add(not env_tracked, ".env 没有进仓库" if not env_tracked else "这些 .env 进了仓库：" + "、".join(env_tracked))
     g = git_info()
-    add(bool(g["repo_url"]), f"远端仓库：{g['repo_url']}" if g["repo_url"] else "还没有远端仓库（问过用户再建）")
+    add(bool(g["repo_url"]), f"远端仓库：{g['repo_url']}" if g["repo_url"] else "还没有合法的 https:// 远端仓库（问过用户再建）")
     dirty = sh("git", "status", "--porcelain")
     add(not dirty, "改动都提交了" if not dirty else "还有没提交的改动")
-    m = re.match(r"https://github\.com/([^/]+/[^/]+)$", g["repo_url"] or "")
+    has_head_relay = head_file(".relay/relay.json") is not None and head_file(".relay/letter.md") is not None
+    add(has_head_relay, "当前提交包含 .relay/relay.json 和 .relay/letter.md" if has_head_relay else "当前提交 HEAD 里还没有 .relay/relay.json 或 .relay/letter.md（先 git add .relay && git commit）")
+    if rec.get("base_commit") and g["commit"]:
+        add(g["commit"] != rec["base_commit"], "已经产出新提交" if g["commit"] != rec["base_commit"] else "当前 HEAD 仍是上一棒的提交，还没提交你的改动和信")
+    m = re.match(r"^https://github\.com/([^/]+/[^/]+)$", g["repo_url"] or "")
     if m and g["commit"]:
         try:
-            info = get(f"https://api.github.com/repos/{m.group(1)}")
+            info = get(f"{GITHUB_API}/repos/{m.group(1)}")
             add(not info.get("private"), "仓库是公开的" if not info.get("private") else "仓库是私有的，别人接不了")
             try:
-                get(f"https://api.github.com/repos/{m.group(1)}/commits/{g['commit']}")
-                add(True, f"提交 {g['commit']} 已经推上去了")
+                get(f"{GITHUB_API}/repos/{m.group(1)}/commits/{g['commit']}")
+                add(True, f"提交 {g['commit'][:7]} 已经推上去了")
             except urllib.error.HTTPError:
-                add(False, f"提交 {g['commit']} 还没推上去")
+                add(False, f"提交 {g['commit'][:7]} 还没推上去")
         except urllib.error.HTTPError:
             add(False, "读不到这个仓库：没公开，或者地址不对")
         except urllib.error.URLError:
             add(False, "没网，仓库是否公开、提交是否推送没核对")
     elif g["repo_url"]:
         add(False, "不是 GitHub 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
-    out({"pass": all(r["ok"] for r in res), "checks": res})
+    out({"pass": all(r["ok"] for r in res), "repo_url": g["repo_url"], "commit": g["commit"], "checks": res})
 
 
 def payload():
-    rec = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else die("先跑 relay.py init")
-    parts, probs = read_letter()
+    if not (REL / "relay.json").exists():
+        die("先跑 relay.py init")
+    rec = json.loads((REL / "relay.json").read_text(encoding="utf-8"))
+    if sh("git", "status", "--porcelain"):
+        die("还有没提交的改动（包括代码或 .relay/）。请先提交并推送，再生成登记正文。")
+    g = git_info()
+    if not g["commit"]:
+        die("当前目录还没有 git 提交，请先提交代码和 .relay/。")
+    if not g["repo_url"]:
+        die("还没有合法的 https:// 远端仓库地址（git remote origin）。")
+    if rec.get("base_commit") and g["commit"] == rec["base_commit"]:
+        die("当前 HEAD 仍是上一棒的提交，请先提交你的改动和信，再生成登记正文。")
+    if head_file(".relay/relay.json") is None:
+        die("当前提交 HEAD 里没有 .relay/relay.json，请先 git add .relay && git commit。")
+    head_ltr = head_file(".relay/letter.md")
+    if head_ltr is None:
+        die("当前提交 HEAD 里没有 .relay/letter.md，请先 git add .relay && git commit。")
+    parts, probs = read_letter(head_ltr)
     if probs:
         die("；".join(probs))
-    title = rec.get("title") or die(".relay/relay.json 里缺 title：这一棒做了什么，一句话")
-    p = {"version": 1, "kind": rec["kind"] if rec["kind"] in ("continue", "remix") else None, "base": rec.get("base"), "title": title[:40],
-         "by": rec.get("by"), "source": {k: v for k, v in rec.get("source", {}).items() if k in ("repo_url", "commit") and v},
-         "letter": {"at": " ".join(parts[SECTIONS[0]]) or None, "pit": " ".join(parts[SECTIONS[1]]) or None, "next": "；".join(parts[SECTIONS[2]]) or None},
-         "wishes": [w[:16] for w in parts[SECTIONS[2]]][:3], "wish_by": rec.get("wish_by"), "fills": rec.get("fills"), "grafts": rec.get("grafts")}
+    title = clean_str(rec.get("title"), 40)
+    if not title:
+        die(".relay/relay.json 里缺 title：这一棒做了什么，一句话")
+    p = {
+        "version": 1,
+        "kind": rec["kind"] if rec.get("kind") in ("continue", "remix") else None,
+        "base": rec.get("base"),
+        "title": title,
+        "by": clean_str(rec.get("by"), 20),
+        "source": {"repo_url": g["repo_url"], "commit": g["commit"]},
+        "letter": {
+            "at": " ".join(parts[SECTIONS[0]]) or None,
+            "pit": " ".join(parts[SECTIONS[1]]) or None,
+            "next": "；".join(parts[SECTIONS[2]]) or None,
+        },
+        "wishes": [w[:16] for w in parts[SECTIONS[2]]][:3],
+        "wish_by": clean_str(rec.get("wish_by"), 20),
+        "fills": clean_str(rec.get("fills"), 16),
+        "grafts": rec.get("grafts"),
+    }
     p["letter"] = {k: v[:200] for k, v in p["letter"].items() if v}
     return rec, {k: v for k, v in p.items() if v not in (None, [], {})}
 
 
 def cmd_comment(_):
     rec, p = payload()
-    if rec["kind"] == "seed":
+    if rec.get("kind") == "seed":
         die("这是火种，用 relay.py seed-issue")
+    if not rec.get("base") or not NODE_ID.match(rec["base"]):
+        die(".relay/relay.json 里缺合法的 base（形如 R-001）")
     print("/relay\n```json\n" + json.dumps(p, ensure_ascii=False, indent=1) + "\n```")
 
 
 def cmd_seed_issue(_):
     rec, p = payload()
+    if rec.get("kind") != "seed":
+        die("这是接棒记录，用 relay.py comment")
     p.pop("base", None)
     p.pop("kind", None)
     p.update({k: v for k, v in {"slug": rec.get("seed"), "name": rec.get("name"), "quote": rec.get("quote")}.items() if v})
@@ -318,41 +941,127 @@ def cmd_seed_issue(_):
 
 
 def cmd_number(args):
-    if not args:
-        die("用法：relay.py number <登记评论的链接或 id>")
-    cid = int(re.search(r"(\d+)\D*$", args[0]).group(1))
+    ap = argparse.ArgumentParser(prog="relay.py number", add_help=True)
+    ap.add_argument("target", help="登记评论的链接、火种 issue 链接或评论 id")
+    ap.add_argument("--issue", type=int)
+    ap.add_argument("--repo")
+    a = ap.parse_args(args)
+
+    if not (REL / "relay.json").exists():
+        die("没有 .relay/relay.json，先跑 relay.py init")
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8"))
-    need_hub()
-    _, nodes = chain(rec["seed"] or die(".relay/relay.json 里没有 seed"))
-    hit = next((n for n in nodes if n.get("comment") == cid or str(n.get("ref", "")).endswith(f"/{cid}")), None)
+
+    repo = a.repo or (rec.get("issue") or {}).get("repo") or rec.get("hub") or HUB.get("repo")
+    issue_num = a.issue if a.issue is not None else (rec.get("issue") or {}).get("number")
+    cid = None
+
+    cm_url = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)#issuecomment-(\d+)", a.target)
+    iss_url = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)/?$", a.target)
+    if cm_url:
+        repo, issue_num, cid = cm_url.group(1), int(cm_url.group(2)), int(cm_url.group(3))
+    elif iss_url:
+        repo, issue_num, cid = iss_url.group(1), int(iss_url.group(2)), 0
+    elif re.match(r"^\d+$", a.target.strip()):
+        cid = int(a.target.strip())
+    else:
+        m = re.search(r"issuecomment-(\d+)", a.target)
+        if m:
+            cid = int(m.group(1))
+        else:
+            die("用法：relay.py number <评论链接 | 火种 issue 链接 | 评论 id>")
+
+    canonical_slug, c, nodes, live_err = resolve_chain(
+        slug=rec.get("seed"),
+        repo=repo,
+        issue_num=issue_num,
+        hub_repo=repo,
+        allow_hub_scan=True,
+    )
+    hit = resolve_target_node(nodes, issue_num=issue_num, comment_id=cid)
     if not hit:
-        die("没在链上找到这条评论：base 写错了，或者 JSON 坏了。打开评论看一眼。")
+        if live_err:
+            die("连不上 GitHub API 补读最新评论，稍后再试一次。")
+        die("没在链上找到这条记录：base 写错了、JSON 坏了，或者还没发到对应的火种 issue。")
+
+    parsed = parse_ref(hit.get("ref")) or {}
+    hit_repo = parsed.get("repo") or repo or (c["issues"][-1]["repo"] if c.get("issues") else None)
+    hit_issue = parsed.get("issue") or issue_num or (c["issues"][-1]["number"] if c.get("issues") else None)
+    hit_comment = hit.get("comment", parsed.get("comment", cid))
+
     rec["id"] = hit["id"]
+    if hit.get("ref"):
+        rec["ref"] = hit["ref"]
+    rec["comment"] = hit_comment
+    if canonical_slug:
+        rec["seed"] = canonical_slug
+    if hit_issue is not None:
+        rec["issue"] = {"host": "github", "repo": hit_repo, "number": int(hit_issue)}
     (REL / "relay.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    out({"id": hit["id"], "star_map": star_url(rec["seed"], hit["id"])})
+
+    out({
+        "id": hit["id"],
+        "ref": hit.get("ref"),
+        "seed": rec.get("seed"),
+        "issue": rec.get("issue"),
+        "star_map": star_url(
+            slug=rec.get("seed"),
+            nid=hit["id"],
+            repo=hit_repo,
+            issue=hit_issue,
+            comment=hit_comment,
+        ),
+    })
 
 
 def cmd_card(_):
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8")) if (REL / "relay.json").exists() else {}
-    url = star_url(rec.get("seed"), rec.get("id")) if rec.get("seed") else None
-    out({"star_map": url, "styles": {k: url and url + f"&style={k}" for k in ("lamp", "industrial", "draft")},
-         "how": "打开链接：「存图」得到封面，「录视频」得到带配乐的视频；要逐帧精确的视频，用登记处仓库里的 tools/video/render.mjs"})
+    iss = rec.get("issue") if isinstance(rec.get("issue"), dict) else {}
+    url = None
+    if rec.get("seed") or iss.get("number") is not None:
+        url = star_url(
+            slug=rec.get("seed"),
+            nid=rec.get("id"),
+            repo=iss.get("repo") or rec.get("hub"),
+            issue=iss.get("number"),
+            comment=rec.get("comment"),
+        )
+    sep = "&" if url and "?" in url else "?"
+    out({
+        "star_map": url,
+        "styles": {k: (url + f"{sep}style={k}") if url else None for k in ("lamp", "industrial", "draft")},
+        "how": "打开链接：「存图」得到封面，「录视频」得到带配乐的视频；要逐帧精确的视频，用登记处仓库里的 tools/video/render.mjs",
+    })
 
 
 def cmd_env(_):
     online = True
     try:
-        urllib.request.urlopen("https://api.github.com", timeout=6)
+        urllib.request.urlopen(GITHUB_API, timeout=6)
     except Exception:
         online = False
     gh = False
     if shutil.which("gh"):
         r = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
         gh = r.returncode == 0
-    out({"git": bool(shutil.which("git")), "gh_logged_in": gh, "online": online, "in_repo": sh("git", "rev-parse", "--is-inside-work-tree") == "true", "hub": HUB.get("repo") or None})
+    out({
+        "git": bool(shutil.which("git")),
+        "gh_logged_in": gh,
+        "online": online,
+        "in_repo": sh("git", "rev-parse", "--is-inside-work-tree") == "true",
+        "hub": HUB.get("repo") or None,
+    })
 
 
-CMDS = {"env": cmd_env, "find": cmd_find, "init": cmd_init, "check": cmd_check, "comment": cmd_comment, "seed-issue": cmd_seed_issue, "number": cmd_number, "card": cmd_card}
+CMDS = {
+    "env": cmd_env,
+    "find": cmd_find,
+    "init": cmd_init,
+    "check": cmd_check,
+    "comment": cmd_comment,
+    "seed-issue": cmd_seed_issue,
+    "number": cmd_number,
+    "card": cmd_card,
+}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:

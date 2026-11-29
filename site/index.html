@@ -9,26 +9,26 @@
     --serif:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",STSong,serif; --mono:"SF Mono",ui-monospace,Menlo,monospace; }
   body.light { --ink:#1d1d1b; --dim:#6b6a64; --fire:#d8461a; --line:rgba(29,29,27,.18); --panel:rgba(239,238,232,.96); }
   * { box-sizing:border-box; }
-  html,body { margin:0; height:100%; background:#0b0b0b; color:var(--ink); overflow:hidden;
+  html,body { margin:0; width:100%; height:100%; height:100dvh; background:#0b0b0b; color:var(--ink); overflow:hidden;
     font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; -webkit-font-smoothing:antialiased; }
-  #c { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:block; touch-action:none; cursor:grab; outline:none; }
+  #c { position:fixed; inset:0; margin:auto; max-width:100%; max-height:100%; display:block; touch-action:none; cursor:grab; outline:none; }
   #c.drag { cursor:grabbing; }
   button { all:unset; cursor:pointer; color:var(--ink); font-size:13px; letter-spacing:.06em; padding:4px 0; border-bottom:1px solid transparent; }
   button:hover, button:focus-visible, button.on { color:var(--fire); border-color:var(--fire); }
   .row { display:flex; gap:20px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
-  #ui { position:fixed; right:22px; bottom:18px; z-index:3; display:flex; flex-direction:column; align-items:flex-end; gap:10px; transition:opacity .6s; }
+  #ui { position:fixed; right:22px; bottom:18px; max-width:calc(100% - 32px); z-index:3; display:flex; flex-direction:column; align-items:flex-end; gap:10px; transition:opacity .6s; }
   body.idle #ui, body.render #ui, body.render #msg, body.render #tap { opacity:0; pointer-events:none; }
   #more { display:none; flex-direction:column; align-items:flex-end; gap:10px; padding-bottom:6px; }
   #more.open { display:flex; }
-  input { all:unset; width:200px; font:12px var(--mono); color:var(--ink); border-bottom:1px solid var(--line); padding:5px 0; text-align:right; }
-  #msg { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); z-index:3; font-size:14px; color:var(--dim); text-align:center; }
+  input { all:unset; width:200px; max-width:100%; font:12px var(--mono); color:var(--ink); border-bottom:1px solid var(--line); padding:5px 0; text-align:right; }
+  #msg { position:fixed; left:50%; bottom:24px; max-width:calc(100% - 32px); transform:translateX(-50%); z-index:3; font-size:14px; color:var(--dim); text-align:center; }
   #msg .row { justify-content:center; margin-top:10px; }
   #tap { position:fixed; left:22px; bottom:22px; z-index:3; font-size:13px; color:var(--dim); letter-spacing:.12em; display:none; pointer-events:none; transition:opacity .6s; }
   body.idle #tap { opacity:.5; }
   #saveme { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); z-index:3; font-size:15px; display:none; }
   #drawer { position:fixed; top:0; right:0; z-index:4; width:360px; max-width:100%; height:100%; overflow:auto;
-    background:var(--panel); border-left:1px solid var(--line); padding:44px 32px 32px; transform:translateX(102%); transition:transform .35s ease; }
-  #drawer.open { transform:none; }
+    background:var(--panel); border-left:1px solid var(--line); padding:44px 32px 32px; transform:translateX(102%); visibility:hidden; transition:transform .35s ease, visibility 0s linear .35s; }
+  #drawer.open { transform:none; visibility:visible; transition:transform .35s ease, visibility 0s; }
   #close { position:absolute; top:14px; right:20px; color:var(--dim); }
   #drawer .id { font:12px var(--mono); color:var(--dim); letter-spacing:.08em; }
   #drawer h2 { font:600 24px/1.4 var(--serif); margin:8px 0 14px; }
@@ -62,6 +62,7 @@
 <!-- 三维库只有灯阵用。音乐文件里带着整首歌，双击打开也有声音 -->
 <script src="vendor/three-bundle.min.js"></script>
 <script src="music/newbg.js"></script>
+<script src="js/protocol.js"></script>
 <script src="js/engine.js"></script>
 <!-- 画法：每个文件一种，按这里的顺序排在「更多」里。加新画法见 skills/pass-the-fire/references/styles.md -->
 <script src="js/styles/lamp.js"></script>

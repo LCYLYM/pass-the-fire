@@ -79,9 +79,13 @@ let cutMode = params.get('cut') === 'full' || params.get('len') === 'full' ? 'fu
 const frozen = params.has('t') ? parseFloat(params.get('t')) : null, RENDER = params.has('render');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches && frozen === null && !RENDER;
 const HUB = params.get('hub') || CONFIG.hub;
-const REGISTRY = params.get('registry') || `https://raw.githubusercontent.com/${HUB}/${CONFIG.branch}/registry`;
+const REGISTRY = (params.get('registry') || (HUB ? `https://raw.githubusercontent.com/${HUB}/${CONFIG.branch}/registry` : '')).replace(/\/+$/, '');
+const P = PTF.protocol;
 let data = params.get('sample') ? sample(clamp(parseInt(params.get('sample'), 10) || 12, 1, 80)) : DEMO;
 let meId = params.get('me');
+let meComment = params.get('comment');
+let meRef = params.get('ref');
+let meIssue = params.get('issue');
 const user = { az: 0, zoom: 1 };
 let S = null, ST = null;
 const cv = $('c'), g = cv.getContext('2d');
@@ -156,7 +160,7 @@ function tree() {
   for (const n of nodes) for (let p = n.parent; p; p = p.parent) p.desc++;
   const weight = n => n.w = n.slot ? .8 : Math.max(1, n.kids.reduce((s, k) => s + weight(k), 0)); weight(root);
   const depth = (n, d) => { n.depth = d; n.kids.forEach(k => depth(k, d + 1)); }; depth(root, 0);
-  const me = meId && map.get(meId) && map.get(meId) !== root ? map.get(meId) : null;
+  const me = P.resolveMeNode(nodes, { meId, meRef, meIssue, meComment });
   const C = cue(me ? 2 : nodes.length, me);
   if (!me) nodes.forEach((n, i) => { n.lit = C.lit[i]; n.fly = C.fly[i]; });
   else { // 我亮了：别人早就立着；从火种到我的那条线在「聚」之前一节一节亮，我在高潮那一拍亮
@@ -337,18 +341,29 @@ async function soundOn() {
 }
 function soundOff() { stopAudio(); AU.on = false; t0 = performance.now() - clock() * 1000; marks(); }
 
+function viewportSize() {
+  const cw = document.documentElement.clientWidth || innerWidth;
+  const ch = document.documentElement.clientHeight || innerHeight;
+  return { w: Math.min(cw, innerWidth || cw), h: Math.min(ch, innerHeight || ch) };
+}
 function restart() {
   if (S && ST) ST.dispose?.();
   ST = PTF.styles[styleKey] || PTF.styles[PTF.order[0]]; styleKey = Object.keys(PTF.styles).find(k => PTF.styles[k] === ST);
   document.body.classList.toggle('light', !!ST.theme.light); document.body.style.background = ST.theme.bg;
-  S = tree(); cv.width = W; cv.height = H; ST.build(S); fit(); replay();
+  S = tree(); fit(); cv.width = W; cv.height = H; ST.build(S); fit(); replay();
 }
-function fit() { const s = Math.min(innerWidth / W, innerHeight / H); cv.style.width = W * s + 'px'; cv.style.height = H * s + 'px'; }
+function fit() {
+  const { w, h } = viewportSize();
+  const s = Math.min(w / W, h / H);
+  cv.style.width = Math.floor(W * s) + 'px';
+  cv.style.height = Math.floor(H * s) + 'px';
+}
 addEventListener('resize', fit);
+addEventListener('orientationchange', fit);
 const say = (s, html) => { $('msg').innerHTML = html || esc(s); };
 
 // 给离线渲染脚本用（tools/video/render.mjs）：画视频里的第 v 秒，交回一帧
-window.__ptf = { ready: false,
+window.__ptf = { ready: false, ok: false, error: null,
   frame(v) { render(v); return cv.toDataURL('image/jpeg', .9); },
   info() { const C = S.C, d = C.drop - C.S0 + (C.cold ? C.BAR : 0); return { total: C.total, segments: C.segs.map(s => ({ from: s.from, dur: s.dur })), music: TRACK.file, bpm: TRACK.bpm, style: styleKey, cut: C.cold ? 'hook' : C.fast ? 'me' : 'full',
     marks: { cold: C.cold ? .15 : null, open: (C.cold ? C.BAR : 0) + .2, build: d - 2.5 * C.BAR, inhale: d - .5, drop: d + .1, stars: d + 2.2, story: d + C.BAR * (C.fast ? 2.6 : 5), invite: C.total - 2 } }; } };
@@ -376,8 +391,9 @@ function controls() {
   $('demo').onclick = showDemo;
   $('load').onclick = () => {
     const repo = ($('repo').value.trim() || HUB).replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, ''), issue = $('issue').value.trim();
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^\d+$/.test(issue)) return say('还差仓库地址和 issue 编号。');
-    loadIssue(repo, issue);
+    if (!P.REPO_SLUG_RE.test(repo) || !/^\d+$/.test(issue)) return say('还差仓库地址和 issue 编号。');
+    meId = meComment = meRef = meIssue = null;
+    loadChain({ repo, issue });
   };
 }
 function save(name, href) { const a = document.createElement('a'); a.download = name; a.href = href; a.click(); }
@@ -452,82 +468,181 @@ function pointers() {
   });
 }
 
-// ---------------------------------------------------------------- 数据：登记处存档（registry）优先，再补上存档之后的新评论。字段见 skills/pass-the-fire/references/protocol.md
-function fromRelay(p, login, id) {
-  const src = p.source || {}, l = p.letter && typeof p.letter === 'object' ? p.letter : null, s = v => typeof v === 'string' ? v : null;
-  return { id, kind: p.kind === 'remix' ? 'remix' : 'continue', by: (s(p.by) || login || '匿名').slice(0, 20), title: String(p.title).slice(0, 40),
-    graft: Array.isArray(p.grafts) ? p.grafts[0] : null, wish: s(p.wish_by)?.slice(0, 20) || null, fills: s(p.fills),
-    letter: l ? { at: s(l.at), pit: s(l.pit), next: s(l.next) } : null, wishes: Array.isArray(p.wishes) ? p.wishes.filter(w => typeof w === 'string').slice(0, 3).map(w => w.slice(0, 16)) : [],
-    repo: s(src.repo_url) ? src.repo_url.replace(/^https?:\/\//, '') + (src.commit ? '@' + String(src.commit).slice(0, 7) : '') : null };
-}
+// ---------------------------------------------------------------- 数据：登记处存档（registry）优先，再补上全部相关 issue 的新评论。字段见 skills/pass-the-fire/references/protocol.md
 function toData(meta, list) {
   const nodes = [], ids = new Set();
-  for (const n of list) { if (nodes.length && !ids.has(n.base)) continue; if (!nodes.length) { n.base = null; n.kind = 'seed'; } ids.add(n.id); nodes.push(n); }
+  for (const n of list) {
+    if (!n) continue;
+    if (nodes.length && !ids.has(n.base)) continue;
+    if (!nodes.length) { n.base = null; n.kind = 'seed'; }
+    ids.add(n.id);
+    nodes.push(n);
+  }
   if (!nodes.length) return null;
   const filled = new Set(nodes.map(n => n.fills).filter(Boolean)), slots = [];
   for (const n of nodes) for (const w of n.wishes || []) if (!filled.has(w)) slots.push({ on: n.id, text: w });
   for (const n of nodes) if (n.graft && !ids.has(n.graft)) n.graft = null;
   return { title: String(meta.title || '').slice(0, 16), quote: meta.quote || null, quoteBy: meta.quoteBy || null, curated: !!meta.curated, nodes, slots };
 }
-const BLOCK = /^\s*\/(relay|seed)\s*```(?:json)?\s*([\s\S]*?)```/;
-async function comments(repo, issue) {
-  const api = `https://api.github.com/repos/${repo}/issues/${issue}`, i = await fetch(api); if (!i.ok) throw 0;
-  const info = await i.json(); let all = [{ id: 0, body: info.body, user: info.user }];
-  for (let p = 1; p <= 10; p++) { const c = await fetch(`${api}/comments?per_page=100&page=${p}`); if (!c.ok) throw 0; const arr = await c.json(); all = all.concat(arr); if (arr.length < 100) break; }
-  return { info, all };
+async function fetchIssueInfo(repo, issue) {
+  const r = await fetch(`https://api.github.com/repos/${repo}/issues/${issue}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
 }
-function parseLive(all, startIdx, known) {
-  const out = []; let k = startIdx;
-  for (const c of all) {
-    const m = BLOCK.exec(c.body || ''); if (!m) continue; let p; try { p = JSON.parse(m[2]); } catch (e) { continue; }
-    if (!p || typeof p.title !== 'string') continue;
-    const n = fromRelay(p, c.user?.login, pad(k + 1)); n.base = typeof p.base === 'string' ? p.base : null; n.cid = c.id;
-    if (out.length + known.size && !(known.has(n.base) || out.some(o => o.id === n.base))) continue;
-    out.push(n); k++;
+async function fetchIssueComments(repo, issue) {
+  const api = `https://api.github.com/repos/${repo}/issues/${issue}/comments`;
+  let all = [];
+  for (let p = 1; p <= 30; p++) {
+    const r = await fetch(`${api}?per_page=100&page=${p}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const arr = await r.json();
+    all = all.concat(arr);
+    if (arr.length < 100) break;
   }
-  return out;
+  return all;
 }
 const blank = extra => ({ title: '', nodes: [{ id: 'R-001', kind: 'seed', by: '' }], slots: [], ...extra });
-async function loadIssue(repo, issue) {
-  closeDrawer(); say(''); data = blank({ loading: true }); restart();
-  try {
-    const { info, all } = await comments(repo, issue), list = parseLive(all, 0, new Set());
-    const seed = BLOCK.exec(info.body || ''); let meta = { title: info.title || repo };
-    if (seed) { try { const p = JSON.parse(seed[2]); meta = { title: p.name || info.title, quote: p.quote, quoteBy: p.by || info.user?.login }; } catch (e) {} }
-    const d = toData(meta, list);
-    if (!d) { data = blank({ dark: true }); restart(); return say('这里还没有人放火种。'); }
-    data = d; restart();
-  } catch (e) { fail(() => loadIssue(repo, issue)); }
+async function loadDirectIssue(repo, issue) {
+  const [info, cms] = await Promise.all([fetchIssueInfo(repo, issue), fetchIssueComments(repo, issue)]);
+  const built = P.buildIssueChain(repo, issue, info, cms, 'github');
+  const d = built.meta ? toData(built.meta, built.nodes) : null;
+  if (!d) {
+    data = blank({ dark: true }); restart();
+    window.__ptf.ok = false; window.__ptf.error = '这里还没有人放火种。';
+    say('这里还没有人放火种。');
+    return false;
+  }
+  data = d; restart();
+  window.__ptf.ok = true; window.__ptf.error = null;
+  return true;
 }
-async function loadSeed(slug) {
-  closeDrawer(); say(''); data = blank({ loading: true }); restart();
-  try {
-    const r = await fetch(`${REGISTRY}/seeds/${encodeURIComponent(slug)}.json`, { cache: 'no-store' }); if (!r.ok) throw 0;
-    const chain = await r.json(), list = chain.nodes.map(n => ({ ...fromRelay(n, n.login, n.id), base: n.base || null, kind: n.kind }));
-    const lastIssue = chain.issues?.[chain.issues.length - 1];
-    if (lastIssue && lastIssue.host === 'github') {
-      try { const { all } = await comments(lastIssue.repo, lastIssue.number), seen = lastIssue.last_comment || 0;
-        list.push(...parseLive(all.filter(c => c.id > seen), list.length, new Set(list.map(n => n.id)))); } catch (e) {}
+async function loadArchivedSeed(slug, opts = {}) {
+  const r = await fetch(`${REGISTRY}/seeds/${encodeURIComponent(slug)}.json`, { cache: 'no-store' });
+  if (r.status === 404) return { missing: true };
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const chain = await r.json();
+  let issues = Array.isArray(chain.issues) ? chain.issues.map(i => ({ ...i })) : [];
+  if (opts.issueNum != null && opts.repo) {
+    const inChain = issues.some(i => (i.host || 'github') === 'github' && i.repo === opts.repo && Number(i.number) === opts.issueNum);
+    if (!inChain) {
+      // 检查是否是未归档的记录者 issue；如果不是（同名冲突新火种），不混用旧存档
+      let attached = false;
+      try {
+        const info = await fetchIssueInfo(opts.repo, opts.issueNum);
+        const { payload } = P.parseBlock(info.body || '', 'seed');
+        const head = payload?.continues && typeof payload.continues === 'object' ? payload.continues.head : null;
+        if (head && Array.isArray(chain.nodes) && chain.nodes.some(n => n.hash === head)) {
+          issues.push({ host: 'github', repo: opts.repo, number: opts.issueNum, role: 'recorder', last_comment: 0 });
+          attached = true;
+        }
+      } catch (e) {}
+      if (!attached) return { collision: true };
     }
-    data = toData({ title: chain.title, quote: chain.quote, quoteBy: chain.nodes[0]?.by, curated: chain.curated }, list); restart();
-  } catch (e) { fail(() => loadSeed(slug)); }
+  }
+  const baseList = (chain.nodes || []).map(n => {
+    const node = P.fromRelay(n, n.login, n.id, { ref: n.ref });
+    if (node) { node.base = n.base || null; node.kind = n.kind; }
+    return node;
+  }).filter(Boolean);
+  let merged = baseList;
+  const ghIssues = issues.filter(i => (i.host || 'github') === 'github');
+  if (ghIssues.length) {
+    try {
+      // 全有或全无：任一 issue 拉取失败时不应用残缺增量，回退已归档节点
+      const batches = await Promise.all(ghIssues.map(async i => ({
+        host: 'github',
+        repo: i.repo,
+        number: Number(i.number),
+        last_comment: Number(i.last_comment || 0),
+        comments: await fetchIssueComments(i.repo, i.number),
+      })));
+      merged = P.mergeLiveComments(baseList, batches);
+    } catch (e) {}
+  }
+  const d = toData({ title: chain.title, quote: chain.quote, quoteBy: chain.nodes?.[0]?.by, curated: chain.curated }, merged);
+  if (!d) throw new Error('存档里没有有效节点');
+  data = d; restart();
+  window.__ptf.ok = true; window.__ptf.error = null;
+  return { ok: true };
 }
-function fail(retry) {
+async function loadChain({ seed, repo, issue }) {
+  closeDrawer(); say(''); data = blank({ loading: true }); restart();
+  window.__ptf.ok = false; window.__ptf.error = null;
+  const issueNum = issue && /^\d+$/.test(String(issue)) ? Number(issue) : null;
+  const validRepo = repo && P.REPO_SLUG_RE.test(repo) ? repo : null;
+  const retry = () => loadChain({ seed, repo, issue });
+  try {
+    // 1. 带有 issue 时优先查 index.json 按 (repo, issue) 找 canonical slug（兼容删评与 slug 冲突改名）
+    if (issueNum !== null && validRepo && REGISTRY) {
+      try {
+        const idxRes = await fetch(`${REGISTRY}/index.json`, { cache: 'no-store' });
+        if (idxRes.ok) {
+          const matchedSlug = P.findSeedInIndex(await idxRes.json(), validRepo, issueNum, 'github');
+          if (matchedSlug) {
+            const res = await loadArchivedSeed(matchedSlug);
+            if (res.ok) return;
+          }
+        }
+      } catch (e) {}
+    }
+    // 2. 尝试按 seed 读存档；未归档或 slug 冲突时若带有 issue 则无缝回退直读 issue
+    if (seed) {
+      if (REGISTRY) {
+        const res = await loadArchivedSeed(seed, { repo: validRepo, issueNum });
+        if (res.ok) return;
+        if ((res.missing || res.collision) && issueNum !== null && validRepo) {
+          await loadDirectIssue(validRepo, issueNum);
+          return;
+        }
+        return fail(retry, `没有找到火种 ${seed} 的存档。`);
+      }
+      if (issueNum !== null && validRepo) {
+        await loadDirectIssue(validRepo, issueNum);
+        return;
+      }
+      return fail(retry, '没有配置登记处（hub / registry），没法按 seed 读取。');
+    }
+    // 3. 仅有 repo + issue：直读 issue
+    if (issueNum !== null && validRepo) {
+      await loadDirectIssue(validRepo, issueNum);
+      return;
+    }
+    fail(retry, '链接里的 repo 或 issue 参数不对。');
+  } catch (e) {
+    fail(retry, e?.message || '没读到星图数据。');
+  }
+}
+function fail(retry, errMsg) {
   data = blank({ dark: true }); restart();
+  window.__ptf.ok = false; window.__ptf.error = errMsg || '没读到。仓库是公开的吗？';
   say('', `没读到。仓库是公开的吗？<div class="row"><button id="retry">再试一次</button><button id="toDemo">看看示例</button></div>`);
   $('retry').onclick = retry; $('toDemo').onclick = showDemo;
 }
-function showDemo() { data = DEMO; meId = null; say(''); closeDrawer(); restart(); }
+function showDemo() { data = DEMO; meId = meComment = meRef = meIssue = null; say(''); closeDrawer(); restart(); window.__ptf.ok = true; window.__ptf.error = null; }
 
 // ---------------------------------------------------------------- 开始
 PTF.boot = () => {
-  if (!PTF.order.length) { say('没有可用的画法。'); return; }
+  if (!PTF.order.length) {
+    say('没有可用的画法。');
+    window.__ptf.ok = false; window.__ptf.error = '没有可用的画法。'; window.__ptf.ready = true;
+    return;
+  }
   for (const k of [...PTF.order]) if (PTF.styles[k].ok && !PTF.styles[k].ok()) { delete PTF.styles[k]; PTF.order.splice(PTF.order.indexOf(k), 1); }
+  if (!PTF.order.length) {
+    say('没有可用的画法。');
+    window.__ptf.ok = false; window.__ptf.error = '没有可用的画法。'; window.__ptf.ready = true;
+    return;
+  }
   controls(); drawerClicks(); pointers(); marks(); restart(); marks();
-  const qRepo = params.get('repo') || HUB;
+  const qSeed = params.get('seed'), qIssue = params.get('issue'), qRepo = params.get('repo') || HUB;
   let boot = Promise.resolve();
-  if (params.get('seed') && (HUB || params.get('registry'))) boot = loadSeed(params.get('seed'));
-  else if (/^\d+$/.test(params.get('issue') || '') && /^[\w.-]+\/[\w.-]+$/.test(qRepo)) { $('repo').value = qRepo; $('issue').value = params.get('issue'); boot = loadIssue(qRepo, params.get('issue')); }
+  if (params.has('seed') || params.has('issue')) {
+    if (qRepo && $('repo')) $('repo').value = qRepo;
+    if (qIssue && $('issue')) $('issue').value = qIssue;
+    boot = loadChain({ seed: qSeed, repo: qRepo, issue: qIssue });
+  } else {
+    window.__ptf.ok = true; window.__ptf.error = null;
+  }
   boot.finally(() => { window.__ptf.ready = true; }); // 渲染脚本等数据读完再开始
   if (!RENDER) tick();
 };
