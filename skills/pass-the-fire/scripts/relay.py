@@ -21,6 +21,7 @@
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -42,6 +43,10 @@ GITHUB_API = os.environ.get("PTF_GITHUB_API", "https://api.github.com").rstrip("
 GITCODE_API = os.environ.get("PTF_GITCODE_API", "https://api.gitcode.com/api/v5").rstrip("/")
 ATOMGIT_API = os.environ.get("PTF_ATOMGIT_API", "https://api.atomgit.com/api/v5").rstrip("/")
 RAW_BASE = os.environ.get("PTF_RAW_BASE", "https://raw.githubusercontent.com").rstrip("/")
+HTTP_TIMEOUT = float(os.environ.get("PTF_HTTP_TIMEOUT", "20"))
+REGISTRY_TIMEOUT = float(os.environ.get("PTF_REGISTRY_TIMEOUT", "5"))
+NET_ERR = (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException)
+_REGISTRY_UNREACHABLE = False
 
 REL = Path(".relay")
 MAX_BODY = 20000
@@ -132,7 +137,7 @@ def default_hub_host():
     return normalize_host(HUB.get("host"))
 
 
-def get(url, raw=False):
+def get(url, raw=False, timeout=None):
     is_gc = url.startswith(GITCODE_API) or url.startswith(ATOMGIT_API) or "api.gitcode.com" in url or "api.atomgit.com" in url
     headers = {"User-Agent": "pass-the-fire-skill"}
     if not is_gc:
@@ -145,7 +150,7 @@ def get(url, raw=False):
     tok = os.environ.get("GITHUB_TOKEN")
     if tok and not is_gc and (url.startswith(GITHUB_API) or "api.github.com" in url):
         req.add_header("Authorization", f"Bearer {tok}")
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT if timeout is None else timeout) as r:
         data = r.read().decode("utf-8")
     return data if raw else json.loads(data)
 
@@ -328,19 +333,32 @@ def api_base(repo, host="github"):
 
 
 def fetch_issue(repo, number, host="github"):
-    return get(f"{api_base(repo, host)}/issues/{number}")
+    h = normalize_host(host)
+    try:
+        return get(f"{api_base(repo, h)}/issues/{number}")
+    except NET_ERR:
+        if h == "gitcode" and ATOMGIT_API != GITCODE_API:
+            return get(f"{ATOMGIT_API}/repos/{repo}/issues/{number}")
+        raise
 
 
 def fetch_comments(repo, number, host="github"):
-    base = api_base(repo, host)
-    out_, page = [], 1
-    while page <= 30:
-        batch = get(f"{base}/issues/{number}/comments?per_page=100&page={page}")
-        out_ += batch
-        if len(batch) < 100:
-            break
-        page += 1
-    return out_
+    h = normalize_host(host)
+    def _pull(base):
+        out_, page = [], 1
+        while page <= 30:
+            batch = get(f"{base}/issues/{number}/comments?per_page=100&page={page}")
+            out_ += batch
+            if len(batch) < 100:
+                break
+            page += 1
+        return out_
+    try:
+        return _pull(api_base(repo, h))
+    except NET_ERR:
+        if h == "gitcode" and ATOMGIT_API != GITCODE_API:
+            return _pull(f"{ATOMGIT_API}/repos/{repo}")
+        raise
 
 
 def merge_live_comments(archived_nodes, issue_batches):
@@ -391,12 +409,18 @@ def merge_live_comments(archived_nodes, issue_batches):
 
 
 def fetch_index(hub_repo=None, branch=None):
+    global _REGISTRY_UNREACHABLE
+    if _REGISTRY_UNREACHABLE:
+        return None
     repo = hub_repo or HUB.get("repo")
     if not repo:
         return None
     try:
-        return get(registry_url("index.json", hub_repo=repo, branch=branch))
-    except (urllib.error.URLError, json.JSONDecodeError):
+        return get(registry_url("index.json", hub_repo=repo, branch=branch), timeout=REGISTRY_TIMEOUT)
+    except urllib.error.HTTPError:
+        return None
+    except (*NET_ERR, json.JSONDecodeError):
+        _REGISTRY_UNREACHABLE = True
         return None
 
 
@@ -411,15 +435,21 @@ def find_slug_in_index(index_data, repo, issue_num, host="github"):
 
 
 def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, expected_issue=None, expected_host="github"):
+    global _REGISTRY_UNREACHABLE
+    if _REGISTRY_UNREACHABLE:
+        return None, None, "unreachable", False
     repo = hub_repo or HUB.get("repo")
     if not repo:
         return None, None, "no_hub", False
     try:
-        c = get(registry_url(f"seeds/{urllib.parse.quote(slug)}.json", hub_repo=repo, branch=branch))
+        c = get(registry_url(f"seeds/{urllib.parse.quote(slug)}.json", hub_repo=repo, branch=branch), timeout=REGISTRY_TIMEOUT)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None, None, "missing", False
-        raise
+        return None, None, "unreachable", False
+    except (*NET_ERR, json.JSONDecodeError):
+        _REGISTRY_UNREACHABLE = True
+        return None, None, "unreachable", False
     issues = [dict(i) for i in c.get("issues", [])]
     if expected_repo and expected_issue is not None:
         want_host = normalize_host(expected_host)
@@ -433,7 +463,7 @@ def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, ex
                 if cont and isinstance(cont.get("head"), str) and HASH.match(cont["head"]) and c.get("head") == cont["head"] and all(i.get("state") == "closed" for i in issues):
                     issues.append({"host": want_host, "repo": expected_repo, "number": int(expected_issue), "role": "recorder", "last_comment": 0})
                     attached = True
-            except (urllib.error.URLError, KeyError):
+            except (*NET_ERR, KeyError):
                 pass
             if not attached:
                 return None, None, "collision", False
@@ -461,7 +491,7 @@ def load_archived_chain(slug, hub_repo=None, branch=None, expected_repo=None, ex
                 for i in live_issues
             ]
             nodes = merge_live_comments(archived_nodes, batches)
-        except (urllib.error.URLError, KeyError):
+        except (*NET_ERR, KeyError):
             live_error = True
     c_out = {**c, "issues": issues}
     return c_out, nodes, "ok", live_error
@@ -517,7 +547,7 @@ def find_unarchived_seed_issue(name, hub_repo, host="github"):
                     partial.append((int(i["number"]), title))
             if len(batch) < 100:
                 break
-    except urllib.error.URLError:
+    except (*NET_ERR, json.JSONDecodeError):
         return None
     if len(exact) == 1:
         return exact[0]
@@ -564,14 +594,16 @@ def resolve_chain(slug=None, repo=None, issue_num=None, hub_repo=None, branch=No
         )
         if status == "ok":
             return slug, c, nodes, live_err
-        if status in ("missing", "collision") and issue_num is not None and eff_repo:
+        if status in ("missing", "collision", "unreachable") and issue_num is not None and eff_repo:
             c2, nodes2 = issue_chain(eff_repo, issue_num, host=eff_host)
             return c2.get("slug") or slug, c2, nodes2, False
-        if status == "missing" and allow_hub_scan:
+        if status in ("missing", "unreachable") and allow_hub_scan:
             fh, fr, found_num = scan_hubs_for_seed(slug, preferred_host=host, preferred_repo=repo)
             if found_num is not None:
                 c2, nodes2 = issue_chain(fr, found_num, host=fh)
                 return c2.get("slug") or slug, c2, nodes2, False
+        if status == "unreachable":
+            die("连不上 GitHub 存档索引；如果火种在 GitCode / AtomGit，请带上完整的火种 issue 链接。")
         if status == "missing":
             die(f"登记处里还没有火种「{slug}」的存档。如果这是今天刚放的火种，请带上火种 issue 链接或 --issue 编号。")
 
@@ -645,7 +677,7 @@ def star_url(slug=None, nid=None, repo=None, issue=None, comment=None, hub_repo=
 
 
 def parse_issue_url(url):
-    m = re.match(r"^https://(github|gitcode|atomgit)\.com/([^/]+/[^/]+)/issues/(\d+)(?:#(?:issuecomment-|note_|comment[-_])(\d+))?", url)
+    m = re.match(r"^https://(github|gitcode|atomgit)\.com/([^/]+/[^/]+)/issues/(\d+)(?:(?:\?comment_id=|#(?:issuecomment-|note_|comment[-_]))(\d+))?", url)
     if not m:
         return None
     return normalize_host(m.group(1)), m.group(2), int(m.group(3)), (int(m.group(4)) if m.group(4) else None)
@@ -981,8 +1013,8 @@ def cmd_check(_):
                 add(False, f"提交 {g['commit'][:7]} 还没推上去")
         except urllib.error.HTTPError:
             add(False, "读不到这个仓库：没公开，或者地址不对")
-        except urllib.error.URLError:
-            add(False, "没网，仓库是否公开、提交是否推送没核对")
+        except NET_ERR:
+            add(False, "没网或访问超时，仓库是否公开、提交是否推送没核对")
     elif re.match(r"^https://(gitcode|atomgit)\.com/([^/]+/[^/]+)$", g["repo_url"] or "") and g["commit"]:
         # GitCode / AtomGit 底层同源，查仓库信息要登录，但公开仓库的提交不登录也能读：读得到就说明仓库公开、提交已推上去
         mg = re.match(r"^https://(gitcode|atomgit)\.com/([^/]+/[^/]+)$", g["repo_url"])
@@ -994,8 +1026,8 @@ def cmd_check(_):
             add(True, f"{label} 上不登录也能看到提交 {g['commit'][:7]}：仓库是公开的，提交已经推上去了")
         except urllib.error.HTTPError:
             add(False, f"{label} 上不登录看不到提交 {g['commit'][:7]}：仓库还没公开，或者还没推上去")
-        except urllib.error.URLError:
-            add(False, f"连不上 {label}，仓库是否公开、提交是否推送没核对")
+        except NET_ERR:
+            add(False, f"连不上 {label} 或访问超时，仓库是否公开、提交是否推送没核对")
     elif g["repo_url"]:
         add(False, "不是 GitHub、GitCode 或 AtomGit 仓库，是否公开、提交是否推送没核对（请用户自己看一眼）")
     out({"pass": all(r["ok"] for r in res), "repo_url": g["repo_url"], "commit": g["commit"], "checks": res})
@@ -1079,7 +1111,7 @@ def cmd_number(args):
     rec = json.loads((REL / "relay.json").read_text(encoding="utf-8"))
 
     host = infer_init_host(a.host, a.repo, (rec.get("issue") or {}).get("host"), git_info()["repo_url"])
-    repo = a.repo or (rec.get("issue") or {}).get("repo") or (hub_repo_for("gitcode") if host == "gitcode" else (rec.get("hub") or HUB.get("repo")))
+    repo = a.repo or (rec.get("issue") or {}).get("repo") or hub_repo_for(host) or rec.get("hub")
     issue_num = a.issue if a.issue is not None else (rec.get("issue") or {}).get("number")
     cid = None
 
@@ -1090,17 +1122,20 @@ def cmd_number(args):
     elif re.match(r"^\d+$", a.target.strip()):
         cid = int(a.target.strip())
     else:
-        m = re.search(r"(?:issuecomment-|note_|comment[-_])(\d+)", a.target)
+        m = re.search(r"(?:issuecomment-|note_|comment[-_]|comment_id=)(\d+)", a.target)
         if m:
             cid = int(m.group(1))
         else:
             die("用法：relay.py number <评论链接 | 火种 issue 链接 | 评论 id>")
 
+    if not repo:
+        repo = hub_repo_for(host)
+    reg_hub = hub_repo_for("github") or (repo if host == "github" else None)
     canonical_slug, c, nodes, live_err = resolve_chain(
         slug=rec.get("seed"),
         repo=repo,
         issue_num=issue_num,
-        hub_repo=HUB.get("repo") or (repo if host == "github" else None),
+        hub_repo=reg_hub,
         allow_hub_scan=True,
         host=host,
     )
