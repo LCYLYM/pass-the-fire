@@ -7,6 +7,15 @@
    "head": "fd74b46687f3393f23b418cce5391573788023de9ab1f06dedfe8d91f89af3e4",
    "open": [
     1
+   ],
+   "issues": [
+    {
+     "host": "github",
+     "repo": "LCYLYM/pass-the-fire",
+     "number": 1,
+     "role": "seed",
+     "state": "open"
+    }
    ]
   }
  ]
